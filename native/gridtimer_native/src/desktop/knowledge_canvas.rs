@@ -336,6 +336,49 @@ struct KnowledgeCanvasWorkspaceState {
     dirty: bool,
     save_due_epoch_millis: i64,
     save_error: Option<String>,
+    /// The exact bytes fingerprint of the latest disk image observed by this workspace.
+    /// Checking this before replacement refuses stale desktop writes.
+    disk_fingerprint: Option<[u8; 32]>,
+    external_conflict: bool,
+    /// Last durably saved board, not one snapshot per pointer move.
+    saved_store: Option<KnowledgeCanvasStore>,
+    undo: std::collections::VecDeque<KnowledgeCanvasStore>,
+    redo: std::collections::VecDeque<KnowledgeCanvasStore>,
+    suppress_history_for_next_save: bool,
+    restore_checkpoint: Option<KnowledgeCanvasStore>,
+}
+
+/// A bounded-memory streaming digest; a missing file has a distinct fingerprint
+/// from any valid empty JSON document.
+fn knowledge_canvas_disk_fingerprint(path: &Path) -> io::Result<Option<[u8; 32]>> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = std::io::Read::read(&mut file, &mut buffer)?;
+        if read == 0 { break; }
+        digest.update(&buffer[..read]);
+    }
+    Ok(Some(digest.finalize().into()))
+}
+
+/// Classify only user document changes as undoable: scrolling/zooming never
+/// creates hundreds of history copies or makes the undo button flicker.
+fn knowledge_canvas_business_changed(before: &KnowledgeCanvasStore, after: &KnowledgeCanvasStore) -> bool {
+    if before.active_canvas_id != after.active_canvas_id
+        || before.canvases.len() != after.canvases.len()
+    {
+        return true;
+    }
+    before.canvases.iter().zip(&after.canvases).any(|(left, right)| {
+        left.id != right.id || left.title != right.title
+            || left.template != right.template
+            || left.nodes != right.nodes || left.edges != right.edges
+    })
 }
 
 fn knowledge_canvas_path(state_path: &Path) -> PathBuf {
@@ -390,10 +433,64 @@ fn knowledge_canvas_load(path: &Path) -> PersistenceLoad<KnowledgeCanvasStore> {
 impl TimerWindowsClient {
     fn mark_knowledge_canvas_dirty(&mut self) {
         let state = &mut self.desktop_ui.knowledge_canvas;
+        // A new user mutation after an undo invalidates redo even when it
+        // arrives before the undo has had time to persist.
+        if state.suppress_history_for_next_save {
+            if let Some(checkpoint) = state.restore_checkpoint.as_ref() {
+                if knowledge_canvas_business_changed(checkpoint, &state.store) {
+                    state.saved_store = Some(checkpoint.clone());
+                    state.restore_checkpoint = None;
+                    state.suppress_history_for_next_save = false;
+                    state.redo.clear();
+                }
+            }
+        }
         state.dirty = true;
+        state.store.revision = state.store.revision.saturating_add(1);
         state.save_due_epoch_millis =
             now_millis().saturating_add(KNOWLEDGE_CANVAS_SAVE_DEBOUNCE_MILLIS);
-        state.save_error = None;
+        if !state.external_conflict {
+            state.save_error = None;
+        }
+    }
+
+    fn undo_knowledge_canvas(&mut self) {
+        let state = &mut self.desktop_ui.knowledge_canvas;
+        let current = state.store.clone();
+        let unsaved_change = state.saved_store.as_ref()
+            .is_some_and(|saved| knowledge_canvas_business_changed(saved, &current));
+        let previous = if unsaved_change {
+            state.saved_store.clone()
+        } else {
+            state.undo.pop_back()
+        };
+        let Some(mut previous) = previous else { return; };
+        state.redo.push_back(current.clone());
+        if state.redo.len() > 32 { state.redo.pop_front(); }
+        previous.revision = current.revision.saturating_add(1);
+        state.store = previous;
+        state.restore_checkpoint = Some(state.store.clone());
+        state.suppress_history_for_next_save = true;
+        state.selected_nodes.clear();
+        state.selected_edge = None;
+        state.customer_draft = KnowledgeCanvasCustomerDraft::default();
+        self.mark_knowledge_canvas_dirty();
+    }
+
+    fn redo_knowledge_canvas(&mut self) {
+        let state = &mut self.desktop_ui.knowledge_canvas;
+        let Some(mut next) = state.redo.pop_back() else { return; };
+        let current = state.store.clone();
+        state.undo.push_back(current.clone());
+        if state.undo.len() > 32 { state.undo.pop_front(); }
+        next.revision = current.revision.saturating_add(1);
+        state.store = next;
+        state.restore_checkpoint = Some(state.store.clone());
+        state.suppress_history_for_next_save = true;
+        state.selected_nodes.clear();
+        state.selected_edge = None;
+        state.customer_draft = KnowledgeCanvasCustomerDraft::default();
+        self.mark_knowledge_canvas_dirty();
     }
 
     fn persist_knowledge_canvas(&mut self, force: bool) -> io::Result<()> {
@@ -406,12 +503,41 @@ impl TimerWindowsClient {
             .scope_path
             .clone()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "画布工作区尚未载入"))?;
+        if state.external_conflict {
+            return Err(io::Error::new(io::ErrorKind::Other,
+                "画布文件已经在其他窗口修改；请先备份本机数据并重新打开，不会覆盖外部内容"));
+        }
+        // A stale editor must never silently replace a newer file. This is a
+        // preflight check; the existing single-instance guard still owns the
+        // process-level writer boundary.
+        if knowledge_canvas_disk_fingerprint(&path)? != state.disk_fingerprint {
+            let state = &mut self.desktop_ui.knowledge_canvas;
+            state.external_conflict = true;
+            state.save_error = Some("画布文件已经在其他窗口修改，已暂停写入".into());
+            return Err(io::Error::new(io::ErrorKind::Other,
+                "画布文件已经在其他窗口修改，已暂停写入"));
+        }
         let content = serde_json::to_string_pretty(&state.store)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let result = atomic_save_text(&path, &content, |raw| knowledge_canvas_json_is_valid(raw));
+        let result = atomic_save_text(&path, &content, |raw| knowledge_canvas_json_is_valid(raw))
+            .and_then(|()| knowledge_canvas_disk_fingerprint(&path));
         let state = &mut self.desktop_ui.knowledge_canvas;
         match result {
-            Ok(()) => {
+            Ok(fingerprint) => {
+                if !state.suppress_history_for_next_save
+                    && state.saved_store.as_ref().is_some_and(|before|
+                        knowledge_canvas_business_changed(before, &state.store))
+                {
+                    if let Some(previous) = state.saved_store.take() {
+                        state.undo.push_back(previous);
+                        if state.undo.len() > 32 { state.undo.pop_front(); }
+                    }
+                    state.redo.clear();
+                }
+                state.saved_store = Some(state.store.clone());
+                state.disk_fingerprint = fingerprint;
+                state.suppress_history_for_next_save = false;
+                state.restore_checkpoint = None;
                 state.dirty = false;
                 state.save_error = None;
                 Ok(())
@@ -433,11 +559,25 @@ impl TimerWindowsClient {
             return false;
         }
         let loaded = knowledge_canvas_load(&path);
+        let disk_fingerprint = match knowledge_canvas_disk_fingerprint(&path) {
+            Ok(digest) => digest,
+            Err(error) => {
+                self.status = format!("无法核对画布文件，未打开：{error}");
+                return false;
+            }
+        };
         if let Some(message) = loaded.message {
             self.status = message;
         }
         let state = &mut self.desktop_ui.knowledge_canvas;
         state.store = loaded.value;
+        state.saved_store = Some(state.store.clone());
+        state.disk_fingerprint = disk_fingerprint;
+        state.external_conflict = false;
+        state.undo.clear();
+        state.redo.clear();
+        state.suppress_history_for_next_save = false;
+        state.restore_checkpoint = None;
         state.scope_path = Some(path);
         state.selected_nodes.clear();
         state.selected_edge = None;
@@ -466,6 +606,11 @@ impl TimerWindowsClient {
     }
 
     fn flush_due_knowledge_canvas(&mut self) {
+        if self.desktop_ui.knowledge_canvas.external_conflict {
+            // The rejected write remains in memory. Do not hammer the
+            // filesystem or silently clear a previously reported conflict.
+            return;
+        }
         if self.desktop_ui.knowledge_canvas.dirty
             && now_millis() >= self.desktop_ui.knowledge_canvas.save_due_epoch_millis
         {
@@ -509,6 +654,10 @@ impl TimerWindowsClient {
         // area on the right instead of hiding the canvas card beneath a modal.
         let board_size = if has_customer && available.x >= 850.0 {
             egui::vec2((available.x - 440.0).max(390.0), available.y)
+        } else if has_customer && available.x >= 640.0 {
+            // On a compact 760px desktop window the inspector must not float
+            // over the selected customer card. Reserve a narrow canvas pane.
+            egui::vec2((available.x - 350.0).max(280.0), available.y)
         } else {
             available
         };
@@ -579,7 +728,8 @@ impl TimerWindowsClient {
         }
         self.draw_knowledge_canvas_edges(ui, board_rect, canvas_index);
         self.draw_knowledge_canvas_nodes(ui, board_rect, canvas_index);
-        self.ui_knowledge_canvas_customer_inspector(ui.ctx());
+        self.draw_knowledge_canvas_overview(ui, board_rect, canvas_index);
+        self.ui_knowledge_canvas_customer_inspector(ui.ctx(), board_rect.top());
         if ui.is_enabled() {
             self.handle_knowledge_canvas_shortcuts(ui.ctx());
         }
@@ -640,6 +790,9 @@ impl TimerWindowsClient {
     fn ui_knowledge_canvas_toolbar(&mut self, ui: &mut egui::Ui) {
         let p = palette();
         ui.horizontal(|ui| {
+            if ui.button("目录").on_hover_text("展开知识目录").clicked() {
+                self.toggle_knowledge_navigator(ui.ctx().screen_rect().width());
+            }
             for view in [
                 KnowledgeCollectionView::Recent,
                 KnowledgeCollectionView::Board,
@@ -888,41 +1041,49 @@ impl TimerWindowsClient {
                 state.referral_mode = false;
                 state.connect_from = None;
             }
-            if ui.button(if self.desktop_ui.knowledge_canvas.referral_mode {
-                "推荐连接中"
-            } else {
-                "推荐连接"
-            }).on_hover_text("先点推荐人，再点被推荐客户；只允许唯一上级且不能成环").clicked() {
-                let state = &mut self.desktop_ui.knowledge_canvas;
-                state.referral_mode = !state.referral_mode;
-                state.connect_mode = state.referral_mode;
-                state.connect_from = None;
-            }
-            if ui.button("推荐层级排布").clicked() {
-                self.knowledge_canvas_arrange_referrals();
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(egui::Id::new("knowledge_canvas_fit_requested"), true)
-                });
-            }
-            if ui.button("新客户画布").clicked() {
-                if self.desktop_ui.knowledge_canvas.store.new_canvas("客户网络") {
-                    if let Some(canvas) = self.desktop_ui.knowledge_canvas.store.active_mut() {
-                        canvas.template = "customer_network".into();
-                    }
-                    self.reset_knowledge_canvas_interaction();
-                    self.mark_knowledge_canvas_dirty();
+            // Advanced customer relations and layout commands should not
+            // compete with everyday editing, selection and zooming.
+            ui.menu_button("关系与排布", |ui| {
+                if ui.button(if self.desktop_ui.knowledge_canvas.referral_mode {
+                    "推荐连接中"
+                } else {
+                    "推荐连接"
+                }).on_hover_text("先点推荐人，再点被推荐客户；只允许唯一上级且不能成环").clicked() {
+                    let state = &mut self.desktop_ui.knowledge_canvas;
+                    state.referral_mode = !state.referral_mode;
+                    state.connect_mode = state.referral_mode;
+                    state.connect_from = None;
+                    ui.close_menu();
                 }
-            }
-            if ui
-                .button("自动排布")
-                .on_hover_text("按阅读顺序整理卡片")
-                .clicked()
-            {
-                self.knowledge_canvas_auto_layout();
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(egui::Id::new("knowledge_canvas_fit_requested"), true)
-                });
-            }
+                if ui.button("推荐层级排布").clicked() {
+                    self.knowledge_canvas_arrange_referrals();
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(egui::Id::new("knowledge_canvas_fit_requested"), true)
+                    });
+                    ui.close_menu();
+                }
+                if ui.button("新客户画布").clicked() {
+                    if self.desktop_ui.knowledge_canvas.store.new_canvas("客户网络") {
+                        if let Some(canvas) = self.desktop_ui.knowledge_canvas.store.active_mut() {
+                            canvas.template = "customer_network".into();
+                        }
+                        self.reset_knowledge_canvas_interaction();
+                        self.mark_knowledge_canvas_dirty();
+                    }
+                    ui.close_menu();
+                }
+                if ui
+                    .button("自动排布")
+                    .on_hover_text("按阅读顺序整理卡片")
+                    .clicked()
+                {
+                    self.knowledge_canvas_auto_layout();
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(egui::Id::new("knowledge_canvas_fit_requested"), true)
+                    });
+                    ui.close_menu();
+                }
+            });
             if ui
                 .button("适应画布")
                 .on_hover_text("缩放并居中显示所有内容")
@@ -931,6 +1092,20 @@ impl TimerWindowsClient {
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(egui::Id::new("knowledge_canvas_fit_requested"), true)
                 });
+            }
+            let can_undo = {
+                let state = &self.desktop_ui.knowledge_canvas;
+                !state.undo.is_empty() ||
+                    state.saved_store.as_ref().is_some_and(|saved|
+                        knowledge_canvas_business_changed(saved, &state.store))
+            };
+            if ui.add_enabled(can_undo, egui::Button::new("撤销")).clicked() {
+                self.undo_knowledge_canvas();
+            }
+            if ui.add_enabled(!self.desktop_ui.knowledge_canvas.redo.is_empty(),
+                egui::Button::new("重做")).clicked()
+            {
+                self.redo_knowledge_canvas();
             }
             if ui.small_button("−").on_hover_text("缩小").clicked() {
                 self.knowledge_canvas_zoom_by(0.85);
@@ -973,7 +1148,7 @@ impl TimerWindowsClient {
             let save_label = if self.desktop_ui.knowledge_canvas.save_error.is_some() {
                 "保存失败"
             } else if self.desktop_ui.knowledge_canvas.dirty {
-                "保存中"
+                "待保存"
             } else {
                 "已保存"
             };
@@ -1344,6 +1519,153 @@ impl TimerWindowsClient {
         if let Some(id) = clicked_edge {
             self.desktop_ui.knowledge_canvas.selected_edge = Some(id);
             self.desktop_ui.knowledge_canvas.selected_nodes.clear();
+        }
+    }
+
+    /// A view-only spatial overview: no alternate canvas data or sync state.
+    /// Selecting a position changes just the viewport, never card coordinates.
+    fn draw_knowledge_canvas_overview(
+        &mut self,
+        ui: &mut egui::Ui,
+        board_rect: egui::Rect,
+        canvas_index: usize,
+    ) {
+        if board_rect.width() < 500.0 || board_rect.height() < 330.0 {
+            return;
+        }
+        let (bounds, viewport, canvas_id, node_positions, edges) = {
+            let canvas = &self.desktop_ui.knowledge_canvas.store.canvases[canvas_index];
+            if canvas.nodes.len() < 3 {
+                return;
+            }
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for node in &canvas.nodes {
+                min_x = min_x.min(node.x);
+                min_y = min_y.min(node.y);
+                max_x = max_x.max(node.x + node.width);
+                max_y = max_y.max(node.y + node.height);
+            }
+            let pad = ((max_x - min_x).max(max_y - min_y) * 0.05).max(48.0);
+            let bounds = egui::Rect::from_min_max(
+                egui::pos2(min_x - pad, min_y - pad),
+                egui::pos2(max_x + pad, max_y + pad),
+            );
+            let half = board_rect.size() * (0.5 / canvas.zoom);
+            let viewport = egui::Rect::from_center_size(
+                egui::pos2(canvas.center_x, canvas.center_y),
+                half * 2.0,
+            );
+            let positions = canvas.nodes.iter().map(|node| (
+                node.id.clone(), node.kind,
+                egui::Rect::from_min_size(
+                    egui::pos2(node.x, node.y),
+                    egui::vec2(node.width, node.height),
+                ),
+            )).collect::<Vec<_>>();
+            let edges = canvas.edges.iter().map(|e| (e.from.clone(),e.to.clone())).collect::<Vec<_>>();
+            (bounds, viewport, canvas.id.clone(), positions, edges)
+        };
+        // Prefer unobstructed corners. A fixed bottom-right overview can hide
+        // the very customer card the user is trying to locate.
+        let panel_size = egui::vec2(206.0, 136.0);
+        let candidates = [
+            egui::Rect::from_min_size(
+                board_rect.right_bottom() - egui::vec2(220.0, 150.0), panel_size,
+            ),
+            egui::Rect::from_min_size(
+                board_rect.left_bottom() + egui::vec2(14.0, -150.0), panel_size,
+            ),
+            egui::Rect::from_min_size(
+                board_rect.right_top() + egui::vec2(-220.0, 14.0), panel_size,
+            ),
+            egui::Rect::from_min_size(
+                board_rect.left_top() + egui::vec2(14.0, 14.0), panel_size,
+            ),
+        ];
+        let world_to_board = board_rect.width() / viewport.width();
+        let overlap = |candidate: egui::Rect| {
+            node_positions.iter().map(|(_, _, world)| {
+                let screen = egui::Rect::from_min_max(
+                    board_rect.center()
+                        + (world.min - viewport.center()) * world_to_board,
+                    board_rect.center()
+                        + (world.max - viewport.center()) * world_to_board,
+                ).expand(8.0);
+                let intersection = screen.intersect(candidate);
+                if intersection.is_positive() { intersection.area() } else { 0.0 }
+            }).sum::<f32>()
+        };
+        let panel = candidates.into_iter().enumerate()
+            .min_by(|(left_index, left), (right_index, right)| {
+                (overlap(*left) + *left_index as f32 * 3.0)
+                    .total_cmp(&(overlap(*right) + *right_index as f32 * 3.0))
+            })
+            .map(|(_, rect)| rect)
+            .expect("four overview placements");
+        let content = egui::Rect::from_min_max(
+            panel.left_top() + egui::vec2(10.0, 27.0),
+            panel.right_bottom() - egui::vec2(10.0, 10.0),
+        );
+        let scale = (content.width() / bounds.width())
+            .min(content.height() / bounds.height());
+        let map = |pos: egui::Pos2| egui::pos2(
+            content.center().x + (pos.x - bounds.center().x) * scale,
+            content.center().y + (pos.y - bounds.center().y) * scale,
+        );
+        let p = palette();
+        let painter = ui.painter();
+        painter.rect_filled(panel, 8.0, p.panel);
+        painter.rect_stroke(panel, 8.0, egui::Stroke::new(1.0, p.line));
+        painter.text(
+            panel.left_top() + egui::vec2(10.0, 7.0),
+            egui::Align2::LEFT_TOP,
+            "画布总览 · 点击定位",
+            egui::FontId::proportional(11.0),
+            p.muted,
+        );
+        let positions = node_positions.iter()
+            .map(|(id, _, rect)| (id.as_str(), rect.center()))
+            .collect::<std::collections::HashMap<_, _>>();
+        for (from, to) in &edges {
+            if let (Some(start), Some(end)) = (positions.get(from.as_str()), positions.get(to.as_str())) {
+                painter.line_segment([map(*start), map(*end)], egui::Stroke::new(0.8, p.line));
+            }
+        }
+        for (_, kind, rect) in &node_positions {
+            let min = map(rect.min);
+            let max = map(rect.max);
+            let shown = egui::Rect::from_min_max(min,max);
+            let color = match kind {
+                KnowledgeCanvasNodeKind::Client => p.warn,
+                KnowledgeCanvasNodeKind::Page => p.accent,
+                KnowledgeCanvasNodeKind::Note => p.good,
+            };
+            painter.rect_filled(shown, 2.0, color);
+        }
+        let view = egui::Rect::from_min_max(map(viewport.min), map(viewport.max));
+        let visible_view = view.intersect(content);
+        if visible_view.is_positive() {
+            painter.rect_stroke(visible_view, 1.0, egui::Stroke::new(1.5, p.accent));
+        }
+        let response = ui.interact(
+            panel,
+            egui::Id::new(("knowledge_canvas_overview", canvas_id)),
+            egui::Sense::click(),
+        );
+        if response.clicked() {
+            if let Some(point) = response.interact_pointer_pos().filter(|p| content.contains(*p)) {
+                let destination = egui::pos2(
+                    bounds.center().x + (point.x - content.center().x) / scale,
+                    bounds.center().y + (point.y - content.center().y) / scale,
+                );
+                let canvas = &mut self.desktop_ui.knowledge_canvas.store.canvases[canvas_index];
+                canvas.center_x = destination.x.clamp(-200_000.0, 200_000.0);
+                canvas.center_y = destination.y.clamp(-200_000.0, 200_000.0);
+                self.mark_knowledge_canvas_dirty();
+            }
         }
     }
 
@@ -1919,7 +2241,19 @@ impl TimerWindowsClient {
         if ctx.wants_keyboard_input() {
             return;
         }
-        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        if ctx.input(|input|
+            input.modifiers.command && input.key_pressed(egui::Key::Z))
+        {
+            if ctx.input(|input| input.modifiers.shift) {
+                self.redo_knowledge_canvas();
+            } else {
+                self.undo_knowledge_canvas();
+            }
+        } else if ctx.input(|input| input.modifiers.command
+            && input.key_pressed(egui::Key::Y))
+        {
+            self.redo_knowledge_canvas();
+        } else if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             let state = &mut self.desktop_ui.knowledge_canvas;
             state.connect_mode = false;
             state.referral_mode = false;
