@@ -209,6 +209,36 @@ internal fun AndroidUpdateEntry.toClipboardText(): String = buildString {
 
 internal val androidUpdateHistory: List<AndroidUpdateEntry> = listOf(
     AndroidUpdateEntry(
+        version = "3.0.3.47",
+        updatedAt = "",
+        summary = "恢复计时后可先操作，问答保留阅读位置",
+        sections = listOf(
+            AndroidUpdateSection("计时", listOf(
+                "已有数据校验并保存成功后，后台清理期间可先开始或暂停计时。只读或恢复异常时，仍等待完整检查。",
+                "沿用 3.0.3.44 的计时卡片绘制方式和格子顺序。"
+            )),
+            AndroidUpdateSection("知识", listOf(
+                "向上翻阅问答时，新回复会保留当前阅读位置。点按“回到最新回复”可继续跟随对话。"
+            ))
+        )
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.46",
+        updatedAt = "",
+        summary = "启动计时与问答阅读整合候选",
+        sections = listOf(AndroidUpdateSection("测试记录", listOf(
+            "本次候选包含试验版计时卡片，未进入主分支。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.45",
+        updatedAt = "",
+        summary = "计时卡片绘制试验",
+        sections = listOf(AndroidUpdateSection("测试记录", listOf(
+            "模拟器滑动耗时高于上一版，未采用此绘制方案。"
+        )))
+    ),
+    AndroidUpdateEntry(
         version = "3.0.3.44",
         updatedAt = "",
         summary = "同步计时读数，减少滑动时的重复绘制",

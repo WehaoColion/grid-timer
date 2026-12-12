@@ -190,9 +190,19 @@ fn compact_chat_surface(source: &mut String) -> Result<(), String> {
     replace_once(source, "    val messageListState = rememberLazyListState()",
         "    val messageListState = rememberLazyListState()\n    val chatHistoryListState = rememberLazyListState()\n    var showChatOptions by remember(activeChatId) { mutableStateOf(false) }")?;
     replace_once(source, "LaunchedEffect(conversation.size, busy) {",
-        "LaunchedEffect(activeChatId, conversation.size, busy, showChatHistory) {")?;
+        r####"var followNewest by remember(activeChatId) { mutableStateOf(true) }
+    LaunchedEffect(activeChatId, messageListState, agentMode, showChatHistory) {
+        if (!agentMode && !showChatHistory) {
+            androidx.compose.runtime.snapshotFlow {
+                messageListState.isScrollInProgress to messageListState.canScrollForward
+            }.collect { (scrolling, moreBelow) ->
+                if (scrolling) followNewest = !moreBelow
+            }
+        }
+    }
+    LaunchedEffect(activeChatId, conversation.size, busy, showChatHistory, agentMode) {"####)?;
     replace_once(source, "if (!agentMode && last >= 0) messageListState.animateScrollToItem(last)",
-        "if (!agentMode && !showChatHistory && last >= 0) messageListState.scrollToItem(last)")?;
+        "if (!agentMode && !showChatHistory && followNewest && !showChatOptions && last >= 0) messageListState.scrollToItem(last)")?;
     replace_once(source, "Box(modifier = Modifier.fillMaxSize().padding(8.dp).imePadding().navigationBarsPadding()",
         "Box(modifier = Modifier.fillMaxSize().imePadding().navigationBarsPadding()")?;
     replace_once(source, "shape = RoundedCornerShape(24.dp), color = flowusPanelBackground(), border = BorderStroke(1.dp, flowusBorderColor()))",
@@ -247,7 +257,23 @@ fn compact_chat_surface(source: &mut String) -> Result<(), String> {
                 }
 "####);
     replace_once(source, "            }\n            }\n            if (!agentMode) {\n                if (busy)",
-        "                }\n            }\n            }\n            if (!agentMode && !showChatHistory) {\n                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)\n                if (busy)")?;
+        r####"                }
+            }
+            }
+            if (!agentMode && !showChatHistory) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (!followNewest && conversation.isNotEmpty()) {
+                    TextButton(modifier = Modifier.align(Alignment.End), onClick = {
+                        showChatOptions = false
+                        scope.launch {
+                            withFrameNanos { }
+                            val last = messageListState.layoutInfo.totalItemsCount - 1
+                            if (last >= 0) messageListState.scrollToItem(last)
+                            followNewest = true
+                        }
+                    }) { Text("回到最新回复") }
+                }
+                if (busy)"####)?;
     // A bounded input and compact attachment/send row replace the tall stack.
     let from = source.find("                    KnowledgeQuestionField(question = question,\n                        hint = if (conversation.isEmpty())")
         .ok_or("chat composer missing")?;
