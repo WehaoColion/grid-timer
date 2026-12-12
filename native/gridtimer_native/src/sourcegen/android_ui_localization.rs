@@ -98,6 +98,13 @@ fun localizedToast(context: Context, message: CharSequence, duration: Int): Toas
 fun localizedToast(context: Context, messageResource: Int, duration: Int): Toast =
     Toast.makeText(context, messageResource, duration)
 
+fun localizedUiText(context: Context, text: String): String {
+    val language = context.resources.configuration.locales[0]
+        ?.language?.lowercase(Locale.ROOT)
+        ?: Locale.getDefault().language.lowercase(Locale.ROOT)
+    return UiTextCatalog.translate(context, language, text, sourceLiteralOnly = true)
+}
+
 @Composable
 fun localizedUiText(text: String, sourceLiteralOnly: Boolean = false): String {
     val language = LocalConfiguration.current.locales[0]
@@ -333,12 +340,6 @@ pub fn finalize_ui(path: &str, source: &str) -> String {
             "import androidx.compose.material3.*\nimport com.ofairyo.gridtimer.i18n.Text\n", 1);
     }
     output = output.replace("androidx.compose.material3.Text(", "com.ofairyo.gridtimer.i18n.Text(");
-    // Translate only known system fragments at explicit UI boundaries.
-    // No substring replacement over user-entered or stored content.
-    if path.ends_with("/KnowledgeHierarchyUi.kt") || output.contains("private fun KnowledgeHierarchyBrowserFrame(") {
-        output = output.replace("displayedIds.size.toString() + \" 个子项\"",
-            "displayedIds.size.toString() + \" \" + com.ofairyo.gridtimer.i18n.localizedUiText(\"个子项\")");
-    }
     output
 }
 

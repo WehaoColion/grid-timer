@@ -126,8 +126,9 @@ fn check_media(page: &Value, root: &Path, original: &str) -> Result<usize> {
     }
     let mut current = false;
     let mut prior = false;
-    for (active, record) in std::iter::once((true, page)).chain(versions.iter().map(|v| (false, v)))
+    for (index, record) in std::iter::once(page).chain(versions.iter()).enumerate()
     {
+        let active = index == 0;
         for item in record["attachments"].as_array().into_iter().flatten() {
             let name = item["fileName"].as_str().ok_or("No attachment file name")?;
             if !matches!(
@@ -137,14 +138,20 @@ fn check_media(page: &Value, root: &Path, original: &str) -> Result<usize> {
                 return Err("Invalid media name".into());
             }
             let path = root.join(name);
-            let info = fs::symlink_metadata(&path)?;
+            let info = fs::symlink_metadata(&path).map_err(|error| {
+                let scope = if active { "current" } else { "historical" };
+                let count = fs::read_dir(root).map(|entries| entries.count());
+                format!("Missing {scope} attachment at record {index}, guest media entries={count:?}, original={}, expected bytes={}: {error}",
+                    item["sha256"] == original, item["sizeBytes"])
+            })?;
             if !info.is_file()
                 || info.len() > 32 * 1024 * 1024
                 || item["sizeBytes"].as_u64() != Some(info.len())
             {
                 return Err("Unexpected retained media file or size".into());
             }
-            let digest = hex(fs::read(path)?);
+            let digest = hex(fs::read(path).map_err(|error|
+                format!("Cannot read retained attachment at record {index}: {error}"))?);
             if item["sha256"].as_str() != Some(&digest) {
                 return Err("Retained attachment hash mismatch".into());
             }
@@ -203,8 +210,9 @@ fn seed_inner(
         [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
     let mut data: Value = serde_json::from_str(&initial)?;
     let page = note(&data)?;
-    check_media(page, &media_root(path)?, original)?;
-    fs::File::create_new(reference)?;
+    check_media(page, &media_root(path)?, original)
+        .map_err(|e| format!("Before writing any legacy fixture rows: {e}"))?;
+    fs::File::create_new(reference).map_err(|e| format!("Cannot create independent migration database: {e}"))?;
     let mut oracle = Connection::open(reference)?;
     oracle.execute_batch("CREATE TABLE source(first_id INTEGER, rows INTEGER, base BLOB, marker INTEGER, page TEXT, original TEXT, schema INTEGER, revision INTEGER, items INTEGER, stamp INTEGER);
         CREATE TABLE expected(id INTEGER PRIMARY KEY, digest TEXT NOT NULL UNIQUE, envelope TEXT NOT NULL);
@@ -658,6 +666,8 @@ mod tests {
         }
         drop(db);
         assert_eq!(verify_inner(&store, &reference)?.chunks, 17);
+        fs::remove_file(media.join("original.docx"))?;
+        assert!(verify_inner(&store, &reference).is_err());
         fs::write(media.join("original.docx"), b"changed! Word attachment")?;
         assert!(verify_inner(&store, &reference).is_err());
         fs::write(media.join("original.docx"), b"original Word attachment")?;

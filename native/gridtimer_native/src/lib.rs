@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub mod ai_client;
 mod android_ai_images;
+mod android_game_bell;
 mod android_agent_progress;
 #[cfg(any(target_os = "android", test))]
 mod android_agent_registry;

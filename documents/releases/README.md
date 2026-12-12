@@ -1,3 +1,22 @@
+[Android 3.0.3.44 同步计时读数，减少滑动时的重复绘制](android/release_notes_v3.0.3.44.md)。
+
+[Android 3.0.3.43 减少计时读数闪烁和滑动卡顿](android/release_notes_v3.0.3.43.md)。
+
+[Android 3.0.3.42 分开处理收起键盘和退出知识页](android/release_notes_v3.0.3.42.md)。
+
+[Android 3.0.3.41 修复游戏计时满十分钟只有通知没有休息铃声](android/release_notes_v3.0.3.41.md)。
+
+[Android 3.0.3.40 保留 Word 附件卡片并统一知识页菜单语言](android/release_notes_v3.0.3.40.md)。
+
+[Android 3.0.3.39 处理知识页快速输入偶发漏数字](android/release_notes_v3.0.3.39.md)。
+
+[Android 3.0.3.38 修复 Word 新版附件丢失并完善计时读屏提示](android/release_notes_v3.0.3.38.md)。
+[Android 3.0.3.37 分离提醒恢复与历史数据加载](android/release_notes_v3.0.3.37.md)。
+[Android 3.0.3.36 修复双模式计时按钮换行与遮挡](android/release_notes_v3.0.3.36.md)。
+[Android 3.0.3.35 修复 PDF 汉字复制及游戏提醒残留](android/release_notes_v3.0.3.35.md)。
+[Android 3.0.3.34 知识正文快速输入与游戏提醒权限](android/release_notes_v3.0.3.34.md)。
+[Android 3.0.3.33 修复游戏计时提醒的闹钟权限兼容](android/release_notes_v3.0.3.33.md)。
+[Android 3.0.3.32 新增工作与游戏双模式计时](android/release_notes_v3.0.3.32.md)。
 [Android 3.0.3.31 修复知识子页面反向返回转场](android/release_notes_v3.0.3.31.md)。
 [Android 3.0.3.30 十倍率全新几何品牌图标](android/release_notes_v3.0.3.30.md)。
 [Android 3.0.3.29 修复 PDF 控件标识编译错误](android/release_notes_v3.0.3.29.md)。

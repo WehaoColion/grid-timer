@@ -22,6 +22,7 @@ fn cmd(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 mod android_fresh_hierarchy;
+mod android_launcher_overlay;
 mod android_ai_probe_text;
 use android_ai_probe_text::{composer_visible, image_action_visible, COMPOSER_LABELS};
 fn dump() -> Result<String, String> {
@@ -107,6 +108,7 @@ fn open_chat(dir:&Path)->Result<String,String>{
     let mut log=String::new();
     for round in 0..32 {
         let xml=dump()?;
+        if android_launcher_overlay::wait_once(dir, &xml, cmd)? {continue;}
         let nodes=items(&xml);
         let action=entry_action(&nodes, selected, opening);
         let packages=nodes.iter().map(|n|n.package.as_str()).collect::<std::collections::BTreeSet<_>>();

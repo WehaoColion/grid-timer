@@ -1,3 +1,5 @@
+// v3.0.3.33 - Guard game reminders when exact-alarm access is unavailable.
+// v3.0.3.32 - Add independent work/game timer modes and a ten-minute game rest reminder.
 // v3.0.3.31 - Drive knowledge-page return transitions from explicit nested navigation history.
 // v3.0.3.30 - Finalized TenRate launcher icon and adaptive monochrome assets.
 // v3.0.2.93 - Pin read-only backup history cursor transaction on API 35+.
@@ -206,6 +208,138 @@ internal fun AndroidUpdateEntry.toClipboardText(): String = buildString {
 }
 
 internal val androidUpdateHistory: List<AndroidUpdateEntry> = listOf(
+    AndroidUpdateEntry(
+        version = "3.0.3.44",
+        updatedAt = "",
+        summary = "同步计时读数，减少滑动时的重复绘制",
+        sections = listOf(AndroidUpdateSection("计时", listOf(
+            "顶部时间和格子读数一起更新，数字位数不变时保持原有宽度。",
+            "精简计时页背景和卡片阴影，滑动时复用静止格子和底栏。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.43",
+        updatedAt = "",
+        summary = "减少计时读数闪烁和滑动卡顿",
+        sections = listOf(AndroidUpdateSection("计时", listOf(
+            "秒数变化时，表针和读数单独刷新。窄屏上的时间数字按可用宽度排版，避免每秒反复缩放。",
+            "滚回顶部时直接显示计时面板。暂停后新增记录时，保留原有统计，等新数字算好再更新。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.42",
+        updatedAt = "",
+        summary = "处理知识页连续输入后返回仍停在编辑器的问题",
+        sections = listOf(AndroidUpdateSection("知识", listOf(
+            "正文输入时，返回键先收起可见键盘并释放输入焦点。再次返回时核对保存结果，再退出页面。",
+            "正在组字、选择文字或取消按键时保留系统处理方式。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.41",
+        updatedAt = "2026-12-12 11:23",
+        summary = "修复游戏计时满十分钟只有通知没有休息铃声的问题",
+        sections = listOf(AndroidUpdateSection("计时", listOf(
+            "游戏模式每累计 10 分钟响一次休息铃，计时继续。铃声跟随系统闹钟音量。",
+            "已在系统中静音或自选提示音的游戏休息提醒保留原设置。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.40",
+        updatedAt = "",
+        summary = "保留换版后的 Word 附件卡片，统一知识页菜单语言",
+        sections = listOf(AndroidUpdateSection("知识", listOf(
+            "Word 保存到原知识页后，编辑器和撤销、重做记录继续使用新版附件，不再误删卡片。",
+            "子项数量、新建、更多操作和读屏提示跟随界面语言，保留用户填写的标题和正文。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.39",
+        updatedAt = "",
+        summary = "修复知识页快速连续输入时偶发漏掉数字的问题",
+        sections = listOf(AndroidUpdateSection("知识", listOf(
+            "连续输入数字时按当前光标和选区依次写入，保留输入法组字、软键盘和快捷键的处理方式。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.38",
+        updatedAt = "",
+        summary = "修复 Word 保存到原知识页后新版附件丢失的问题",
+        sections = listOf(AndroidUpdateSection("知识", listOf(
+            "保存 Word 时按文件标识、类型、文件名、大小和内容摘要核对新版附件，避免因更新时间变化而误删文件。"
+        )), AndroidUpdateSection("计时", listOf(
+            "切换工作或游戏模式时，按钮和读屏说明使用同一个标识，便于识别当前选项。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.37",
+        updatedAt = "",
+        summary = "恢复历史记录时，游戏提醒不再占用系统广播",
+        sections = listOf(
+            AndroidUpdateSection("启动", listOf(
+                "工作模式跳过游戏提醒恢复。游戏模式在数据准备好后重新核对格子和计时状态。",
+                "恢复界面为系统状态栏留出空间，避免应用名称与时间重叠。"
+            )),
+            AndroidUpdateSection("知识", listOf(
+                "编辑正文时，直接输入的连续英数和空格按当前选区依次写入，保留输入法组字处理。"
+            ))
+        )
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.36",
+        updatedAt = "",
+        summary = "修复计时模式文字换行和扇形边缘遮挡",
+        sections = listOf(AndroidUpdateSection("计时", listOf(
+            "增大工作和游戏的点击区域，两个扇形各自留在按钮边界内，避开右侧格子编号。",
+            "读屏时可识别当前选中的计时模式。开始、暂停和继续有各自独立的操作标识。",
+            "补齐简体中文环境下的应用名资源，桌面名称沿用 tenfold。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.35",
+        updatedAt = "",
+        summary = "修复 Word 转 PDF 的汉字复制和游戏提醒残留",
+        sections = listOf(
+            AndroidUpdateSection("知识", listOf(
+                "修复部分汉字在 PDF 中显示正常、复制或搜索时却变成部首的问题。",
+                "切换文件夹时减少操作区的额外绘制，标题移动时对齐像素。"
+            )),
+            AndroidUpdateSection("计时", listOf(
+                "按有效游戏时间满 10 分钟提醒，暂停或切回工作时清除上一轮通知。",
+                "简体中文界面使用中文计时通知分类。"
+            ))
+        )
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.34",
+        updatedAt = "",
+        summary = "修正知识页快速输入和游戏提醒权限处理",
+        sections = listOf(AndroidUpdateSection("输入与提醒", listOf(
+            "在知识页连续输入数字时，按当前光标与选区写入正文。输入法组字和组合快捷键仍由系统处理。",
+            "关闭通知权限后，游戏计时仍然继续。恢复权限后，下一轮提醒可正常发送。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.33",
+        updatedAt = "",
+        summary = "修复游戏计时提醒的闹钟权限兼容",
+        sections = listOf(AndroidUpdateSection("游戏计时提醒", listOf(
+            "安排精确提醒前先检查系统是否授予精确闹钟访问权限；未授予时使用系统允许的非精确闹钟回退，避免构建及运行时权限异常。",
+            "不新增强制权限申请，游戏提醒在系统限制下仍可能延后送达；计时本身不受影响。"
+        )))
+    ),
+    AndroidUpdateEntry(
+        version = "3.0.3.32",
+        updatedAt = "",
+        summary = "新增工作与游戏双模式计时",
+        sections = listOf(
+            AndroidUpdateSection("计时模式", listOf(
+                "首页建议动作卡片加入扇形模式选择器，默认工作模式，原有工作计时周期保持不变。",
+                "游戏模式按有效计时时长每满 10 分钟提醒一次；暂停时不累计，恢复后接续剩余时间，不强制打断游戏。",
+                "游戏模式仅停用所选格子的自动微休息周期；通过提醒选择休息会暂停该格子，选择继续则开始下一轮 10 分钟计时。"
+            ))
+        )
+    ),
     AndroidUpdateEntry(
         version = "3.0.3.31",
         updatedAt = "",

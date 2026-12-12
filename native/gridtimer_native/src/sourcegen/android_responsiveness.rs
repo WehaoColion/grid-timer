@@ -26,7 +26,7 @@ pub fn render(path: &str, base: &str) -> Result<String, String> {
     replace_once(&mut source, "import androidx.lifecycle.LifecycleEventObserver\n",
         "import androidx.lifecycle.LifecycleEventObserver\nimport androidx.lifecycle.repeatOnLifecycle\n")?;
     replace_once(&mut source, "import androidx.compose.ui.draw.drawBehind\n",
-        "import androidx.compose.ui.draw.drawBehind\nimport androidx.compose.ui.draw.drawWithCache\n")?;
+        "import androidx.compose.ui.draw.drawBehind\nimport androidx.compose.ui.draw.drawWithCache\nimport androidx.compose.ui.text.drawText\nimport androidx.compose.ui.semantics.text as timerText\n")?;
     replace_once(
         &mut source,
         "import androidx.compose.ui.graphics.Brush\n",
@@ -63,17 +63,19 @@ private class HomeSessionsKey(private val sessions: List<TimerSession>) {
 }
 
 private data class HomeDayStats(
-    val request: Any?,
+    val day: Any?,
+    val historySize: Int,
     val summary: TimerSessionWindowSummary,
     val durationBySlotId: Map<Int, Long>
 )
 
-private val EmptyHomeDayStats = HomeDayStats(null, TimerSessionWindowSummary(0L, 0, null, 0L, null, null), emptyMap())
+private val EmptyHomeDayStats = HomeDayStats(null, 0, TimerSessionWindowSummary(0L, 0, null, 0L, null, null), emptyMap())
 
 @Composable
 private fun rememberHomeDayStats(sessions: List<TimerSession>, window: Pair<Long, Long>): HomeDayStats {
-    val request = remember(HomeSessionsKey(sessions), window) { Any() }
-    val result = produceState(initialValue = EmptyHomeDayStats, key1 = request) {
+    // TimerHomeScreen is keyed by workspace. A new local day also invalidates the last total.
+    val day = remember(window) { Any() }
+    val result = produceState(initialValue = EmptyHomeDayStats, key1 = HomeSessionsKey(sessions), key2 = day) {
         value = withContext(Dispatchers.Default) {
             val totals = mutableMapOf<Int, Long>()
             for (session in sessions) {
@@ -83,10 +85,10 @@ private fun rememberHomeDayStats(sessions: List<TimerSession>, window: Pair<Long
                     )
                 }
             }
-            HomeDayStats(request, timerSessionWindowSummary(sessions, window.first, window.second), totals)
+            HomeDayStats(day, sessions.size, timerSessionWindowSummary(sessions, window.first, window.second), totals)
         }
     }.value
-    return if (result.request === request) result else EmptyHomeDayStats
+    return if (result.day === day && result.historySize <= sessions.size) result else EmptyHomeDayStats
 }
 "####;
 
@@ -128,22 +130,83 @@ private fun rememberNowState(
     tickMillis: Long,
     enabled: Boolean = true
 ): MutableLongState {
-    val nowState = remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val nowState = remember(tickMillis, enabled, lifecycleOwner) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(tickMillis, enabled, lifecycleOwner) {
-        nowState.longValue = System.currentTimeMillis()
         if (!enabled) return@LaunchedEffect
         val interval = tickMillis.coerceAtLeast(1L)
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 val now = System.currentTimeMillis()
-                nowState.longValue = now
+                if (now / interval != nowState.longValue / interval) nowState.longValue = now
                 // Align visible clocks; returning to the app reads the real timestamp.
                 delay(interval - Math.floorMod(now, interval))
             }
         }
     }
     return nowState
+}
+
+@Composable
+private fun rememberElapsed(slot: TimerSlot, clock: State<Long>, visible: Boolean = true): State<Long> {
+    val live = visible && slot.runningSinceEpochMillis != null && !slot.isOnMicroBreak()
+    return remember(slot.accumulatedMillis, slot.runningSinceEpochMillis, slot.microBreakPhase, live, clock) {
+        // A paused or hidden tile never reads the shared snapshot clock.
+        if (live) androidx.compose.runtime.derivedStateOf { slot.currentElapsed(clock.value) }
+        else mutableLongStateOf(slot.currentElapsed(System.currentTimeMillis()))
+    }
+}
+
+@Composable
+private fun TimerReadout(
+    elapsedMillis: State<Long>,
+    compact: Boolean,
+    style: TextStyle,
+    modifier: Modifier = Modifier
+) {
+    val reading = remember(elapsedMillis, compact) {
+        androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+            if (compact) formatCompactTimerDuration(elapsedMillis.value) else formatLongDuration(elapsedMillis.value)
+        }
+    }
+    // Only a format change (e.g. crossing 100 hours) can resize a monospaced readout.
+    val sample by remember(reading) {
+        androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+            buildString { for (ch in reading.value) append(if (ch in '0'..'9') '0' else ch) }
+        }
+    }
+    val instrument = style.instrumentStyle()
+    val ink = if (style.color == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else style.color
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = modifier) {
+        val width = constraints.maxWidth
+        val layout = remember(measurer, instrument, width, sample) {
+            val text = androidx.compose.ui.text.AnnotatedString(sample)
+            val natural = measurer.measure(
+                text = text, style = instrument, softWrap = false, maxLines = 1
+            )
+            if (width >= natural.size.width) natural else measurer.measure(
+                text = text,
+                style = instrument.scaledBy((width - 1).coerceAtLeast(1).toFloat() / natural.size.width),
+                softWrap = false, maxLines = 1
+            )
+        }
+        // The badge, tile and hands observe the same clock snapshot during draw.
+        // Keep actual text available to accessibility even when no layout is requested.
+        Canvas(
+            modifier = Modifier
+                .size(with(density) { layout.size.width.toDp() }, with(density) { layout.size.height.toDp() })
+                .graphicsLayer { }
+                .semantics { timerText = androidx.compose.ui.text.AnnotatedString(reading.value) }
+        ) {
+            val live = measurer.measure(
+                text = androidx.compose.ui.text.AnnotatedString(reading.value),
+                style = layout.layoutInput.style, softWrap = false, maxLines = 1
+            )
+            drawText(live, color = ink)
+        }
+    }
 }
 
 "####;
@@ -182,18 +245,18 @@ private fun AmbientBackdrop(hasRunningSlots: Boolean) {
 const TIMER_DIAL: &str = r####"@Composable
 private fun TimerDial(
     accent: Color,
-    elapsedMillis: Long,
+    elapsedMillis: State<Long>,
     isRunning: Boolean,
     modifier: Modifier = Modifier
 ) {
     val dialTick = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isRunning) 0.36f else 0.24f)
     val dialBright = MaterialTheme.colorScheme.surfaceBright
     val dialHighlight = MaterialTheme.colorScheme.topHighlight
-    val secondFraction = ((elapsedMillis % 60_000L).toFloat() / 60_000f).coerceIn(0f, 1f)
-    val sweepAngle = if (isRunning) secondFraction * 360f else 208f
     Box(modifier = modifier) {
         TimerDialFace(accent, isRunning, Modifier.matchParentSize())
-        Canvas(modifier = Modifier.matchParentSize()) {
+        Canvas(modifier = Modifier.matchParentSize().graphicsLayer { }) {
+            val secondFraction = ((elapsedMillis.value % 60_000L).toFloat() / 60_000f).coerceIn(0f, 1f)
+            val sweepAngle = secondFraction * 360f
             val radius = min(size.width, size.height) / 2f
             val arcRadius = radius * 0.73f
             drawArc(
@@ -287,9 +350,7 @@ mod tests {
         assert!(!screen.contains("emphasis.animateTo("));
         assert!(!screen.contains("emphasis.snapTo("));
         assert!(screen.contains("repeatOnLifecycle(Lifecycle.State.STARTED)"));
-        assert!(
-            screen.contains("rememberCurrentTimeMillis(tickMillis = 1_000L, enabled = isRunning)")
-        );
+        assert!(screen.contains("enabled = tickEnabled && activeSlots.isNotEmpty()"));
         let face = screen
             .split("private fun TimerDialFace(")
             .nth(1)

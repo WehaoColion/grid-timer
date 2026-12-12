@@ -369,7 +369,7 @@ fn document_editor(base: &str) -> Result<String, String> {
         &format!("    val blankDraftDeleted = mutableStateOf(false)\n{ATTACHMENT_RECONCILIATION}\n    init {{"))?;
     replace(&mut source,
         "    val blankDraftDeletionEligibleAtEntry = editorSession.blankDraftDeletionEligibleAtEntry",
-        "    val attachmentIds = remember(note.attachments) { note.attachments.map { it.id }.toSet() }\n    LaunchedEffect(editorSession, attachmentIds) {\n        editorSession.acceptAttachmentIds(attachmentIds)\n    }\n    val blankDraftDeletionEligibleAtEntry = editorSession.blankDraftDeletionEligibleAtEntry")?;
+        "    val attachmentIds = remember(note.attachments) { note.attachments.map { it.id }.toSet() }\n    LaunchedEffect(editorSession, attachmentIds) {\n        editorSession.acceptAttachmentIds(attachmentIds, initialDocument.blocks)\n    }\n    val blankDraftDeletionEligibleAtEntry = editorSession.blankDraftDeletionEligibleAtEntry")?;
     replace(&mut source,
         "    val previewNote = remember(titleText, markdownEnabled, blocks, accentSeed, pinned, folderId) {",
         "    val previewNote = remember(titleText, markdownEnabled, blocks, accentSeed, pinned, folderId, note.attachments) {")?;
@@ -404,14 +404,25 @@ fn document_editor(base: &str) -> Result<String, String> {
 const ATTACHMENT_RECONCILIATION: &str = r####"
     private var observedAttachmentIds: Set<String>? = null
 
-    fun acceptAttachmentIds(current: Set<String>) {
+    fun acceptAttachmentIds(current: Set<String>, published: List<NoteBlock> = emptyList()) {
         val previous = observedAttachmentIds
         observedAttachmentIds = current.toSet()
         if (previous == null) return
         val removed = previous - current
         if (removed.isEmpty()) return
+        // Word writeback preserves the block and changes its file. Only a
+        // unique match in this published page may redirect an editor block.
+        val publishedById = published.groupBy(NoteBlock::id)
         fun clean(source: List<NoteBlock>): List<NoteBlock> =
-            source.filterNot { it.attachmentId in removed }
+            source.mapNotNull { block ->
+                if (block.attachmentId !in removed) return@mapNotNull block
+                val saved = publishedById[block.id]?.singleOrNull()
+                val replacement = saved?.attachmentId
+                if (block.type == NoteBlockType.IMAGE && saved?.type == block.type &&
+                    block.id.isNotBlank() && replacement != null && replacement in current) {
+                    block.copy(attachmentId = replacement)
+                } else null
+            }
         val next = clean(blocks.value)
         if (next != blocks.value) {
             blocks.value = next.ifEmpty { listOf(NoteBlock(type = NoteBlockType.TEXT)) }

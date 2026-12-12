@@ -1,3 +1,4 @@
+// v3.0.3.33 - Synchronize the permission-safe game reminder release identity.
 //! Gradle is the packaging identity owner. All Rust consumers derive the same
 //! values, including standalone simulator and publication tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

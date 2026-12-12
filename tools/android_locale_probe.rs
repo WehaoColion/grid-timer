@@ -1,6 +1,7 @@
 //! Signed app locale switching, with actual screen evidence for each language.
 use std::{fs, path::Path, process::Command, thread::sleep, time::Duration};
 mod android_fresh_hierarchy;
+mod android_launcher_overlay;
 mod android_locale_probe_text;
 const PACKAGE: &str = "com.ofairyo.gridtimer";
 const ACTIVITY: &str = "com.ofairyo.gridtimer/.MainActivity";
@@ -24,6 +25,7 @@ fn run(root: &Path) -> Result<(),String> {
         for _ in 0..12 {
             sleep(Duration::from_secs(2));
             let xml = android_fresh_hierarchy::fresh_hierarchy(cmd,"/sdcard/locale_acceptance.xml",3)?;
+            if android_launcher_overlay::wait_once(root, &xml, cmd)? {continue;}
             fs::write(root.join(format!("{locale}.xml")), &xml).map_err(|e|e.to_string())?;
             // Check a real translated navigation label, not a locale setting alone.
             if let Some(label) = android_locale_probe_text::matched_navigation_label(locale, expected, &xml) {

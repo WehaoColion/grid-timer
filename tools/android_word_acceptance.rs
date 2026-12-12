@@ -106,11 +106,20 @@ fn make_fixture(evidence: &Path) -> Result<PathBuf, String> {
 }
 
 fn open_downloads() -> Result<(), String> {
+    let at_downloads = || -> Result<Option<Node>, String> {
+        Ok(elements(&dump()?).into_iter().find(|n| {
+            matches!(n.package.as_str(), "com.android.documentsui" | "com.google.android.documentsui")
+                && n.resource_id.ends_with(":id/breadcrumb_text")
+                && matches!(n.label.as_str(), "Downloads" | "下载")
+        }))
+    };
+    if at_downloads()?.is_some() { return Ok(()); }
     let navigator = wait_for("DocumentsUI location menu", || {
         find(&["Show roots", "Show navigation drawer", "显示根目录", "显示导航抽屉"])
     })?;
     tap(&navigator)?;
-    tap(&wait_for("Downloads", || find(&["Downloads", "下载"]))?)
+    tap(&wait_for("Downloads", || find(&["Downloads", "下载"]))?)?;
+    wait_for("Downloads breadcrumb", at_downloads).map(|_| ())
 }
 
 fn select_download(name: &str) -> Result<(), String> {
@@ -166,8 +175,15 @@ fn save_download(evidence: &Path, name: &str, ready_target: &str) -> Result<Path
         cmd(&["shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A"])?;
         cmd(&["shell", "input", "text", name])?;
     }
-    tap(&wait_for("DocumentsUI create-document button for the expected filename", || {
-        Ok(documents_save_button(&dump()?, name))
+    // The keyboard moves this button while the picker is entering. Avoid
+    // tapping the previous frame or submitting the same file twice.
+    let mut last = None;
+    tap(&wait_for("stable DocumentsUI save action for the expected filename", || {
+        let button = documents_save_button(&dump()?, name);
+        let bounds = button.as_ref().map(|n| n.bounds);
+        let stable = bounds == last;
+        last = bounds;
+        Ok(button.filter(|_| stable))
     })?)?;
     // The app unlocks this action after the provider write and byte readback.
     word_target(ready_target).map_err(|e| format!("After saving {name} in DocumentsUI: {e}"))?;
@@ -181,14 +197,42 @@ fn zip_part(path: &Path, name: &str) -> Result<Vec<u8>, String> {
     host(Command::new("unzip").arg("-p").arg(path).arg(name))
 }
 
-fn open_attachment_document(evidence: &Path, screenshot: &str, heading: &str) -> Result<(), String> {
-    tap_target("word_open_attachment")?;
+// Android WebView can paint the document without exposing its virtual text
+// children on a second open. Verify the fixture image in the rendered page,
+// then require the exact heading in the native editor of that same document.
+fn rendered_fixture(png: &Path) -> Result<bool, String> {
+    let rgb = host(Command::new("convert").arg(png).args(["-depth", "8", "rgb:-"]))?;
+    let mut red = 0usize;
+    let mut green = 0usize;
+    for pixel in rgb.chunks_exact(3) {
+        if pixel[0] > 170 && pixel[1] < 70 && pixel[2] < 95 {
+            red += 1;
+        } else if pixel[0] < 50 && pixel[1] > 130 && pixel[2] < 140 {
+            green += 1;
+        }
+    }
+    Ok(red > 1000 && green > 1000)
+}
+
+fn verify_reopened_document(evidence: &Path, screenshot: &str, heading: &str) -> Result<(), String> {
     word_target("word_edit_mode")?;
-    expect_heading(evidence, screenshot, heading)?;
-    capture(evidence, screenshot);
+    let started = Instant::now();
+    loop {
+        capture(evidence, screenshot);
+        if rendered_fixture(&evidence.join(format!("{screenshot}.png")))? { break; }
+        if started.elapsed() > Duration::from_secs(25) {
+            return Err(format!("Missing embedded fixture image in Word layout: {screenshot}"));
+        }
+        sleep(Duration::from_millis(400));
+    }
     tap_target("word_edit_mode")?;
     word_target("word_edit_paragraph_0")?;
-    Ok(())
+    expect_heading(evidence, screenshot, heading)
+}
+
+fn open_attachment_document(evidence: &Path, screenshot: &str, heading: &str) -> Result<(), String> {
+    tap_target("word_open_attachment")?;
+    verify_reopened_document(evidence, screenshot, heading)
 }
 
 fn open_page_attachment(evidence: &Path, screenshot: &str, heading: &str) -> Result<(), String> {
@@ -491,8 +535,7 @@ pub(super) fn run(root: &Path) -> Result<String, String> {
     tap_target("word_close")?;
     tap_target("word_open")?;
     select_download(EXPORT)?;
-    expect_heading(&evidence, "exported_copy_reopened", &edited)?;
-    tap_target("word_edit_mode")?;
+    verify_reopened_document(&evidence, "exported_copy_reopened", &edited)?;
     tap_target("word_save_pdf")?;
     word_target("word_pdf_page_1")?;
     tap_target("word_pdf_next")?;

@@ -8,6 +8,9 @@ use xml::reader::{EventReader, XmlEvent};
 #[path = "knowledge_word_layout.rs"]
 mod knowledge_word_layout;
 
+#[path = "knowledge_word_pdf_text.rs"]
+mod pdf_text;
+
 const MAX_PACKAGE: usize = 32 * 1024 * 1024;
 const MAX_XML: usize = 8 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 128 * 1024 * 1024;
@@ -594,7 +597,10 @@ pub extern "system" fn Java_com_ofairyo_gridtimer_ui_KnowledgeWordPreviewBridge_
     if length < 0 || length as usize > MAX_EDIT_BYTES { return std::ptr::null_mut(); }
     let Ok(bytes) = env.convert_byte_array(&input) else { return std::ptr::null_mut() };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        create_text_pdf(&mut env, std::str::from_utf8(&bytes).ok()?)
+        let text = std::str::from_utf8(&bytes).ok()?;
+        let pdf = create_text_pdf(&mut env, text)?;
+        let characters = pdf_text::authored_characters(text);
+        Some(pdf_text::correct_export(&pdf, &characters).unwrap_or(pdf))
     })).ok().flatten();
     if env.exception_check().unwrap_or(false) { let _ = env.exception_clear(); }
     result.and_then(|bytes| env.byte_array_from_slice(&bytes).ok())

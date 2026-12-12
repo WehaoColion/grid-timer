@@ -1,3 +1,14 @@
+// v3.0.3.44 - Draw visible timer readings together and reduce board overdraw.
+// v3.0.3.43 - Isolate live timer readings and keep timer cards stable.
+// v3.0.3.42 - Separate keyboard dismissal from document navigation.
+// v3.0.3.40 - Localize nested page actions and verify live game notification delivery.
+// v3.0.3.39 - Keep unclassified virtual digits on the live editor selection.
+// v3.0.3.38 - Associate timer mode descriptions with the selected controls.
+// v3.0.3.37 - Decouple broadcast completion from historical workspace restore.
+// v3.0.3.36 - Bound timer controls and expose mutually exclusive mode selection.
+// v3.0.3.35 - Preserve PDF characters and retire stale game reminders.
+// v3.0.3.34 - Preserve rapid hardware digits and respect notification permission.
+// v3.0.3.33 - Guard game reminders when exact-alarm special access is unavailable.
 // v3.0.3.31 - Reverse nested knowledge-page transitions from explicit navigation history.
 // v3.0.3.30 - Replace the Android launcher identity with the finalized TenRate geometric mark.
 // v3.0.2.67 - Avoid redundant native history prepass candidate.
@@ -262,8 +273,8 @@ android {
         applicationId 'com.ofairyo.gridtimer'
         minSdk 26
         targetSdk 34
-        versionCode 30165
-        versionName '3.0.3.31'
+        versionCode 30178
+        versionName '3.0.3.44'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         manifestPlaceholders.xiaomiAppId = ''
         manifestPlaceholders.xiaomiBuildTypeDebug = 'true'

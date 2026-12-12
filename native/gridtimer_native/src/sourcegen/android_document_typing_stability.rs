@@ -1,3 +1,6 @@
+// v3.0.3.42 - Complete a visible keyboard dismissal before leaving the editor.
+// v3.0.3.39 - Keep unclassified virtual digit presses in the same edit stream.
+// v3.0.3.34 - Route plain hardware digits through the live field before IME dispatch.
 // v3.0.2.120 - Distinguish activity dispatch from body preview input without consuming any key.
 // v3.0.2.119 - Verify late draft projection in the actual release pipeline, not the early transform fixture.
 // v3.0.2.118 - One live draft snapshot for autosave and explicit document actions.
@@ -248,11 +251,62 @@ private fun Modifier.documentSaveReceipt(state: DocumentEditorSaveState): Modifi
         "    onFocused: () -> Unit,\n    onCompositionCommit: () -> Unit,\n")?;
     replace_once(source, "                                    } else if (textFieldState.composition != null) {\n                                        onTextChanged(textFieldState.copy(composition = null))\n                                    }",
         "                                    } else {\n                                        onCompositionCommit()\n                                    }")?;
-    // AndroidComposeView delivers this event before the soft keyboard; both
-    // this callback and the existing post-IME observer always delegate.
+    // Observe even the presses handled directly by the focused field. Keep
+    // the optional emulator counters independent of production key routing.
     replace_once(source, "import androidx.compose.ui.input.key.onPreviewKeyEvent",
         "import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard\nimport androidx.compose.ui.input.key.onPreviewKeyEvent")?;
+    replace_once(source, "import androidx.compose.foundation.layout.imePadding\n",
+        "import androidx.compose.foundation.layout.imePadding\nimport androidx.compose.foundation.layout.ime\n")?;
     source.push_str(r#"
+// A completed hardware Back press can close one visible keyboard, never
+// both the keyboard and the page. The existing BackHandler owns page exit.
+internal class DocumentKeyboardBack {
+    private var pressedAt: Long? = null
+    fun begin(time: Long, visible: Boolean, field: TextFieldValue): Boolean {
+        pressedAt = time.takeIf { visible && field.composition == null && field.selection.collapsed }
+        return pressedAt != null
+    }
+    fun owns(time: Long): Boolean = pressedAt == time
+    fun release(time: Long, cancelled: Boolean, field: TextFieldValue): Boolean {
+        if (!owns(time)) return false
+        pressedAt = null
+        return !cancelled && field.composition == null && field.selection.collapsed
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun Modifier.dismissDocumentKeyboard(read: () -> TextFieldValue, audit: Boolean): Modifier {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val insets = WindowInsets.ime
+    val active = LocalDocumentTransitionActive.current
+    val press = remember(active) { DocumentKeyboardBack() }
+    return onPreInterceptKeyBeforeSoftKeyboard { event ->
+        val key = event.nativeKeyEvent
+        if (!active || key.keyCode != android.view.KeyEvent.KEYCODE_BACK ||
+            !key.hasNoModifiers() || key.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD != 0
+        ) return@onPreInterceptKeyBeforeSoftKeyboard false
+        when (key.action) {
+            android.view.KeyEvent.ACTION_DOWN -> {
+                if (key.repeatCount != 0) press.owns(key.downTime)
+                else press.begin(key.downTime, insets.getBottom(density) > 0, read())
+            }
+            android.view.KeyEvent.ACTION_UP -> {
+                if (!press.owns(key.downTime)) return@onPreInterceptKeyBeforeSoftKeyboard false
+                if (press.release(key.downTime, key.isCanceled, read())) {
+                    keyboard?.hide()
+                    focus.clearFocus(force = true)
+                    if (audit) android.util.Log.i("NoteSaveLatency", "phase=document_keyboard_dismissed")
+                }
+                true
+            }
+            else -> false
+        }
+    }
+}
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private fun Modifier.auditBodyBeforeIme(counts: LongArray?): Modifier {
     if (counts == null) return this
@@ -267,6 +321,52 @@ private fun Modifier.auditBodyBeforeIme(counts: LongArray?): Modifier {
         false
     }
 }
+
+// A direct text event stream can contain letters, spaces and digits in the
+// same burst. Sending one half through the IME and committing the other half
+// here can reorder callbacks and overwrite the latest selection. Soft input,
+// physical keyboard composition, dead keys and shortcuts remain IME-owned.
+internal fun directDocumentEdit(
+    live: TextFieldValue, source: Int, virtual: Boolean, soft: Boolean,
+    plain: Boolean, shifted: Boolean, keyCode: Int, value: Int
+): TextFieldValue? {
+    if (soft || live.composition != null) return null
+    val keyboard = android.view.InputDevice.SOURCE_KEYBOARD
+    val fromKeyboard = (source and keyboard) == keyboard
+    val number = plain && value in '0'.code..'9'.code &&
+        keyCode in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9
+    // Android can deliver a coherent numeric key event with no declared source.
+    // Limit this case to the virtual device and an exact key/character pair.
+    val unclassifiedDigit = source == android.view.InputDevice.SOURCE_UNKNOWN &&
+        virtual && number && keyCode - android.view.KeyEvent.KEYCODE_0 == value - '0'.code
+    val directText = virtual && (plain || shifted) && value in ' '.code..'~'.code
+    if (!unclassifiedDigit && !(fromKeyboard && (directText || number))) return null
+    val from = live.selection.min
+    val next = live.text.replaceRange(from, live.selection.max, value.toChar().toString())
+    return TextFieldValue(next, TextRange(from + 1))
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private fun Modifier.bodyDirectKeys(
+    counts: LongArray?,
+    read: () -> TextFieldValue,
+    change: (TextFieldValue) -> Unit
+): Modifier = onPreInterceptKeyBeforeSoftKeyboard { event ->
+    val key = event.nativeKeyEvent
+    if (key.action != android.view.KeyEvent.ACTION_DOWN || key.isCanceled)
+        return@onPreInterceptKeyBeforeSoftKeyboard false
+    val next = directDocumentEdit(read(), key.source,
+        key.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,
+        key.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD != 0,
+        key.hasNoModifiers(), key.hasModifiers(android.view.KeyEvent.META_SHIFT_ON),
+        key.keyCode, key.unicodeChar) ?: return@onPreInterceptKeyBeforeSoftKeyboard false
+    change(next)
+    if (counts != null && key.keyCode in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9) {
+        counts[2]++
+        if (key.source == android.view.InputDevice.SOURCE_UNKNOWN) counts[3]++
+    }
+    true
+}
 "#);
     // Observe the physical input boundary without consuming or replaying keys.
     replace_once(source, "                onFocused = { activeTextBlockId = block.id },",
@@ -277,6 +377,8 @@ private fun Modifier.auditBodyBeforeIme(counts: LongArray?): Modifier {
     replace_between(source, "private fun DocumentCanvasBlock(", "private fun DocumentInlineField(",
         "                                .onPreviewKeyEvent { event ->",
         r#"                                .auditBodyBeforeIme(preImeKeyCounts)
+                                .dismissDocumentKeyboard(readTextFieldState, preImeKeyCounts != null)
+                                .bodyDirectKeys(preImeKeyCounts, readTextFieldState, onTextChanged)
                                 .onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown &&
                                         event.nativeKeyEvent.keyCode in android.view.KeyEvent.KEYCODE_0..android.view.KeyEvent.KEYCODE_9) {
@@ -289,6 +391,7 @@ private fun Modifier.auditBodyBeforeIme(counts: LongArray?): Modifier {
             "phase=document_exit_input_boundary numericKeyDowns=${editorPhysicalKeyDowns[0]} " +
                 "bodyFocusedActivityNumericDowns=${windowBodyAudit?.count() ?: -1L} " +
                 "preImeBodyDowns=${preImeKeyCounts?.get(0)} preImeBodyUps=${preImeKeyCounts?.get(1)} " +
+                "directDigits=${preImeKeyCounts?.get(2)} unclassifiedDigits=${preImeKeyCounts?.get(3)} " +
                 "bodyFocusSegments=${windowBodyAudit?.segments ?: 0} " +
                 "activitySessionNumericDowns=${com.ofairyo.gridtimer.EmulatorNumericInputAudit.numericDowns - activityInputBaseline}")"#)?;
     // Hardware Backspace must be authorized by the live editor field, not
@@ -324,7 +427,7 @@ private fun Modifier.auditBodyBeforeIme(counts: LongArray?): Modifier {
     // Emulator-only aggregate: no key values, text, IDs or per-key logging.
     val auditPhysicalKeys = remember { com.ofairyo.gridtimer.EmulatorNumericInputAudit.enabled }
     val editorPhysicalKeyDowns = remember(editorSession) { longArrayOf(0L) }
-    val preImeKeyCounts = remember(editorSession) { if (auditPhysicalKeys) longArrayOf(0L, 0L) else null }
+    val preImeKeyCounts = remember(editorSession) { if (auditPhysicalKeys) LongArray(4) else null }
     val activityInputBaseline = remember(editorSession) { com.ofairyo.gridtimer.EmulatorNumericInputAudit.numericDowns }
     val windowBodyAudit = remember(editorSession) {
         if (auditPhysicalKeys) com.ofairyo.gridtimer.EmulatorBodyInputWindow() else null

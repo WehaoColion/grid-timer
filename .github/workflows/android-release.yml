@@ -37,6 +37,8 @@ jobs:
           ./android_repository_contract_tests --nocapture
           rustc +stable --edition=2021 -D warnings tools/android_repository_contract.rs -o android_repository_contract
           ./android_repository_contract
+          rustc +stable --edition=2021 -D warnings --test tools/android_game_timer_mode_probe.rs -o android_game_probe_tests
+          ./android_game_probe_tests
 
   history-readback-probe:
     name: Build the read-only Android SQLite history verifier
@@ -200,7 +202,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Product identity tests failed' }
           cargo test --locked --offline --manifest-path native/gridtimer_native/Cargo.toml --lib note_documents::tests
           if ($LASTEXITCODE -ne 0) { throw 'Document storage compatibility failed' }
-          cargo test --locked --offline --manifest-path native/gridtimer_native/Cargo.toml --lib knowledge_word::tests
+          cargo test --locked --offline --manifest-path native/gridtimer_native/Cargo.toml --lib knowledge_word::
           if ($LASTEXITCODE -ne 0) { throw 'Word interoperability and attachment integrity failed' }
           cargo test --locked --offline --manifest-path native/gridtimer_native/Cargo.toml --lib android_canvas::tests
           if ($LASTEXITCODE -ne 0) { throw 'Rust customer canvas and graph tests failed' }
@@ -1327,10 +1329,15 @@ jobs:
           profile: pixel_6
           disable-animations: false
           emulator-boot-timeout: 600
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          # Keep Pixel 6 native size, full animations and the original frame
+          # budget. Record the actual driver independently of the requested GPU.
+          emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: |
             set -eu
             adb install -r motion_apk/tenfold_v*.apk
+            adb shell wm size
+            adb shell wm density
+            adb shell dumpsys SurfaceFlinger | sed -n '/GLES:/p'
             adb shell settings put global window_animation_scale 1.0
             adb shell settings put global transition_animation_scale 1.0
             adb shell settings put global animator_duration_scale 1.0
@@ -1416,5 +1423,73 @@ jobs:
         with:
           name: android-sticky-summary-v3.0.2.3-api35-evidence
           path: sticky_summary_evidence/
+          if-no-files-found: warn
+          retention-days: 21
+
+
+  game-work-mode-emulator:
+    name: Android work/game timer mode acceptance on API 35
+    needs: release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 80
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download signed APK built from this exact commit
+        uses: actions/download-artifact@v4
+        with:
+          name: tenrate-signed-apk
+          path: game_mode_apk
+      - name: Verify exact signed APK and compile Rust-only emulator probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd game_mode_apk
+          shopt -s nullglob
+          packages=(tenfold_v*.apk)
+          test "${#packages[@]}" -eq 1
+          tr -d '\r' < "${packages[0]}.sha256" | sha256sum -c -
+          cd ..
+          rustc --edition=2021 -D warnings -O tools/android_game_timer_mode_probe.rs -o android_game_timer_mode_probe
+      - name: Enable KVM acceleration
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
+          test -e /dev/kvm
+      - name: Install exact signed APK and exercise work/game timer modes
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: |
+            set -eu
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "35"
+            adb install -r game_mode_apk/tenfold_v*.apk
+            adb shell cmd locale set-app-locales com.ofairyo.gridtimer --locales zh-CN || true
+            ./android_game_timer_mode_probe game_mode_evidence
+      - name: Publish actual mode and reminder result
+        if: always()
+        shell: bash
+        run: |
+          if test -f game_mode_evidence/report.md; then
+            cat game_mode_evidence/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No work/game mode emulator report was produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Archive actual screenshots, hierarchies, alarm dumps and runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-game-work-mode-api35
+          path: game_mode_evidence/
           if-no-files-found: warn
           retention-days: 21

@@ -36,7 +36,9 @@ const SHELL: &str = r####"    val initialized by viewModel.isInitialized.collect
         SmartisanTheme(preference = ThemeMode.SYSTEM) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 22.dp),
+                    modifier = Modifier.fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

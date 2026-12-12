@@ -74,6 +74,7 @@ private fun Map<String,String>.wordPoints(name: String): Float? =
     get(name)?.takeIf { it.endsWith("pt") }?.removeSuffix("pt")?.toFloatOrNull()?.takeIf { it.isFinite() }
 
 private class WordPrintLayout(private val checkWork: () -> Unit) {
+    val authoredCharacters = java.util.BitSet()
     private var decodedPixels = 0L
     private val bitmaps = HashMap<String,android.graphics.Bitmap>()
 
@@ -117,6 +118,9 @@ private class WordPrintLayout(private val checkWork: () -> Unit) {
             }
             node.tag == "br" -> text.append('\n')
             node.tag == "#text" -> {
+                for (ch in node.text) {
+                    if (ch.code in 0x2E80..0x9FFF) authoredCharacters.set(ch.code)
+                }
                 val start = text.length
                 text.append(node.text)
                 if (start == text.length) return
@@ -330,7 +334,7 @@ private suspend fun drawWordLayoutPdf(html: String): ByteArray {
             }
             context.ensureActive()
             pdf.writeTo(out)
-            return out.toByteArray()
+            return KnowledgeWordPreviewBridge.restorePdfCharacters(out.toByteArray(), layout.authoredCharacters)
         } finally { pdf.close() }
     } finally { layout.close() }
 }

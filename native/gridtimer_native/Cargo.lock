@@ -1895,6 +1895,7 @@ dependencies = [
  "image",
  "indexmap",
  "jni",
+ "lopdf",
  "pdf-extract",
  "pulldown-cmark",
  "quick-xml",

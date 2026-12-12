@@ -149,6 +149,8 @@ mod android_timer_action;
 mod android_timer_latency;
 #[path = "../sourcegen/android_timer_layout.rs"]
 mod android_timer_layout;
+#[path = "../sourcegen/android_game_mode.rs"]
+mod android_game_mode;
 #[path = "../sourcegen/android_ui_localization.rs"]
 mod android_ui_localization;
 #[path = "../sourcegen/android_english_home.rs"]
@@ -314,6 +316,11 @@ fn run() -> io::Result<()> {
         )?;
         write_source(
             &unit_test_output_root,
+            android_game_mode::TEST_PATH,
+            android_game_mode::TEST_CONTENTS,
+        )?;
+        write_source(
+            &unit_test_output_root,
             android_note_save_queue::TEST_PATH,
             android_note_save_queue::TEST_CONTENTS,
         )?;
@@ -389,6 +396,11 @@ fn run() -> io::Result<()> {
         )?;
     }
 
+    write_source(
+        &output_root,
+        android_game_mode::PATH,
+        android_game_mode::CONTENTS,
+    )?;
     write_source(
         &output_root,
         android_knowledge_directory_order::PATH,
@@ -591,6 +603,8 @@ fn run() -> io::Result<()> {
     for source in android_sources::SOURCES {
         let rendered = android_trash_retention::render_manifest(source.path, source.contents)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let rendered = android_game_mode::render_manifest(source.path, &rendered)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         write_source(&output_root, source.path, &rendered)?;
     }
 
@@ -764,6 +778,8 @@ fn write_base_sources(
         let rendered = android_header_single_row::render(source.path, &rendered)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let rendered = android_knowledge_save_v2::render(source.path, &rendered)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let rendered = android_game_mode::render(source.path, &rendered)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         write_source(&output_root, source.path, &rendered)?;
     }
@@ -1023,7 +1039,8 @@ mod tests {
             assert!(editor.contains("KeyboardOptions(autoCorrect = false)"));
             assert_eq!(editor.matches(".auditBodyBeforeIme(preImeKeyCounts)").count(), 1);
             assert!(editor.contains("if (counts == null) return this"));
-            let pre_ime = editor.split("return onPreInterceptKeyBeforeSoftKeyboard { event ->").nth(1).unwrap()
+            let audit = editor.split_once("private fun Modifier.auditBodyBeforeIme(").unwrap().1;
+            let pre_ime = audit.split("return onPreInterceptKeyBeforeSoftKeyboard { event ->").nth(1).unwrap()
                 .split("\n}").next().unwrap();
             assert!(pre_ime.contains("ACTION_DOWN -> counts[0]++"));
             assert!(pre_ime.contains("ACTION_UP -> counts[1]++"));
@@ -1107,7 +1124,7 @@ mod tests {
             let dock = screen.split_once("private fun HomeNavigationDock(").unwrap().1
                 .split_once("\n}\n").unwrap().0;
             assert_eq!(dock.matches("CompositingStrategy.Offscreen").count(), 1);
-            assert!(dock.contains("modifier = if (selectedDestination == HomeNavigationDestination.NOTEBOOK)\n            modifier.graphicsLayer {"));
+            assert!(dock.contains("modifier = if (selectedDestination == HomeNavigationDestination.NOTEBOOK || selectedDestination == HomeNavigationDestination.BOARD)\n            modifier.graphicsLayer {"));
             assert!(dock.contains("} else modifier,\n        shape = RoundedCornerShape(32.dp)"));
             assert!(dock.contains("activeCount > 0 && selectedDestination != HomeNavigationDestination.NOTEBOOK"));
             let sticky = fs::read_to_string(root.join("com/ofairyo/gridtimer/ui/SmartisanNoteUi.kt"))?;

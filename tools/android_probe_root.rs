@@ -1,6 +1,11 @@
 //! Establish a verified root shell before a signed-APK fixture starts.
 fn transient(error: &str) -> bool {
     let message = error.to_ascii_lowercase();
+    if message.split_once("device 'emulator-")
+        .and_then(|(_, rest)| rest.split_once("' not found"))
+        .is_some_and(|(port, _)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())) {
+        return true;
+    }
     ["unable to connect for root: closed", "device offline", "device still connecting",
      "no devices/emulators found", "device not found", "transport error",
      "connection reset", "error: closed", "adb readiness command timed out"]
@@ -45,6 +50,7 @@ mod tests {
         let mut steps = std::collections::VecDeque::from([
             (vec!["shell", "id", "-u"], Ok("2000".to_string())),
             (vec!["root"], Err("adb: unable to connect for root: closed".to_string())),
+            (vec!["shell", "id", "-u"], Err("adb: device 'emulator-5554' not found".to_string())),
             (vec!["shell", "id", "-u"], Err("adb: device offline".to_string())),
             (vec!["shell", "id", "-u"], Ok("0".to_string())),
         ]);
@@ -58,6 +64,7 @@ mod tests {
 
     #[test]
     fn root_denial_and_unrecovered_transport_never_pass() {
+        assert!(!transient("adb: device 'phone' not found"));
         assert!(ensure_rooted(|args| {
             if args == ["root"] { Ok("adbd cannot run as root in production builds".into()) }
             else { Ok("2000".into()) }

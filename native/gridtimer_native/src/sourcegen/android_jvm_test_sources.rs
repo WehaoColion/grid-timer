@@ -134,6 +134,42 @@ import kotlinx.coroutines.CompletableDeferred
 
 class TenfoldEditingTest {
 
+    @Test fun hardwareBackDismissesOnlyOneKeyboardWithoutInterceptingComposition() {
+        val press = DocumentKeyboardBack()
+        val field = TextFieldValue("123", TextRange(3))
+        val composing = field.copy(composition = TextRange(0, 3))
+        assertFalse(press.begin(1, true, composing))
+        assertFalse(press.begin(2, true, field.copy(selection = TextRange(0, 2))))
+        assertTrue(press.begin(3, true, field))
+        assertFalse(press.release(2, false, field))
+        assertFalse(press.release(3, true, field))
+        assertTrue(press.begin(4, true, field))
+        assertFalse(press.release(4, false, composing))
+        assertTrue(press.begin(5, true, field))
+        assertTrue(press.release(5, false, field))
+        assertFalse(press.release(5, false, field))
+        assertFalse(press.begin(6, false, field))
+    }
+
+    @Test fun documentDigitSourceChangesPreserveSelectionAndRespectImeOwnership() {
+        val selection = TextFieldValue("a23b", TextRange(3, 1))
+        fun edit(live: TextFieldValue = selection, source: Int = android.view.InputDevice.SOURCE_UNKNOWN,
+            virtual: Boolean = true, soft: Boolean = false, plain: Boolean = true,
+            keyCode: Int = android.view.KeyEvent.KEYCODE_7, value: Int = '7'.code) =
+            directDocumentEdit(live, source, virtual, soft, plain, false, keyCode, value)
+        val changed = requireNotNull(edit())
+        assertEquals("a7b", changed.text)
+        assertEquals(TextRange(2), changed.selection)
+        assertEquals("a77b", edit(changed, android.view.InputDevice.SOURCE_KEYBOARD)?.text)
+        assertNull(edit(virtual = false))
+        assertNull(edit(soft = true))
+        assertNull(edit(plain = false))
+        assertNull(edit(source = android.view.InputDevice.SOURCE_DPAD))
+        assertNull(edit(value = '9'.code))
+        assertNull(edit(keyCode = android.view.KeyEvent.KEYCODE_A, value = 'a'.code))
+        assertNull(edit(selection.copy(composition = TextRange(1, 3))))
+    }
+
     @Test fun onlyAnOpaqueSettledNotebookCanCoverTheHomeBackdrop() {
         fun covered(settled: Boolean = true, background: Float = 1f, scale: Float = 1f,
             alpha: Float = 1f, lift: Float = 0f, radius: Int = 0) =
@@ -166,6 +202,18 @@ class TenfoldEditingTest {
         assertEquals(note.resolvedDocument().blocks.map { if (it.attachmentId == original.id)
             it.copy(attachmentId = replacement.id) else it }, updated.resolvedDocument().blocks)
         assertEquals(updated, updated.applyPendingMediaImport(pending, 3L))
+        val stamped = replacement.copy(updatedAtEpochMillis = 19L)
+        val durable = updated.copy(attachments = listOf(stamped))
+        assertTrue(durable.hasPublishedWordReplacement(pending))
+        assertEquals(durable, durable.applyPendingMediaImport(pending, 20L))
+        assertFalse(note.hasPublishedWordReplacement(pending))
+        assertFalse(durable.hasPublishedWordReplacement(pending.copy(noteId = "other")))
+        assertFalse(updated.copy(attachments = listOf(original, stamped)).hasPublishedWordReplacement(pending))
+        for (invalid in listOf(stamped.copy(id = "different"), stamped.copy(fileName = original.fileName),
+            stamped.copy(sizeBytes = 101L), stamped.copy(sha256 = original.sha256),
+            stamped.copy(kind = NoteAttachmentKind.IMAGE))) {
+            assertFalse(updated.copy(attachments = listOf(invalid)).hasPublishedWordReplacement(pending))
+        }
         assertNull(note.applyPendingMediaImport(pending.copy(noteId = "other"), 2L))
         assertNull(note.applyPendingMediaImport(pending.copy(replacesWordAttachment = original.copy(sha256 = "3".repeat(64))), 2L))
         assertNull(note.copy(kind = NoteEntryKind.STICKY).applyPendingMediaImport(pending, 2L))
@@ -1519,6 +1567,28 @@ class TenfoldEditingTest {
         assertEquals(typed, session.textFieldStates["text"])
         assertEquals("本地标题", session.titleText.value)
         assertTrue((session.undoStack + session.redoStack).all { draft -> draft.blocks.none { it.attachmentId == "removed" } })
+        assertEquals(1L, session.saveRequestGeneration.value)
+    }
+
+    @Test fun replacingAFileKeepsItsBlockThroughEditsUndoAndRedo() {
+        val attachment = NoteBlock(id = "doc", type = NoteBlockType.IMAGE, attachmentId = "before", caption = "说明")
+        val other = attachment.copy(id = "removed", attachmentId = "deleted")
+        val start = initial(false).copy(blocks = initial(false).blocks + attachment + other)
+        val session = DocumentEditorSession(start, false)
+        session.acceptAttachmentIds(setOf("before", "deleted"))
+        val liveText = TextFieldValue("未提交", TextRange(2), TextRange(0, 2))
+        session.textFieldStates["text"] = liveText
+        session.undoStack.add(start)
+        session.redoStack.add(start)
+        val published = attachment.copy(attachmentId = "after", caption = "文件名")
+        session.acceptAttachmentIds(setOf("after"), listOf(published))
+        val expected = initial(false).blocks + attachment.copy(attachmentId = "after")
+        assertEquals(expected, session.blocks.value)
+        assertEquals(expected, session.undoStack.single().blocks)
+        assertEquals(expected, session.redoStack.single().blocks)
+        assertEquals(liveText, session.textFieldStates["text"])
+        assertEquals(1L, session.saveRequestGeneration.value)
+        session.acceptAttachmentIds(setOf("after"), listOf(published))
         assertEquals(1L, session.saveRequestGeneration.value)
     }
 

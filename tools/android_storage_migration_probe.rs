@@ -96,6 +96,19 @@ fn stopped() -> Result<(), String> {
     require_stopped_app()
 }
 
+// Compare only the isolated AVD fixture's hashes and byte counts. Keep
+// attachment names, user text and live databases out of the artifacts.
+fn media_inventory(root: &Path, phase: &str) -> Result<(), String> {
+    let app_root = DATABASE.strip_suffix("/databases/app_state.db").ok_or("Unexpected database path")?;
+    let script = format!(
+        "cd {app_root}/files/note_media/guest && for f in note_*; do test -f \"$f\" || continue; wc -c < \"$f\"; sha256sum < \"$f\"; done"
+    );
+    let inventory = cmd(&["shell", &script])?;
+    receipt(root, &format!("media_{phase}.txt"), &inventory)?;
+    println!("Migration {phase}: {} retained guest files", inventory.lines().count() / 2);
+    Ok(())
+}
+
 fn receipt(root: &Path, name: &str, data: &str) -> Result<(), String> {
     fs::write(root.join(name), data).map_err(|e| e.to_string())
 }
@@ -255,10 +268,23 @@ pub(super) fn run(root: &Path) -> Result<String, String> {
         &format!("test ! -e {RESERVE} && test ! -e {ORACLE}"),
     ])?;
     let original = android_word_acceptance::prepare_migration_page(root)?;
+    media_inventory(root, "published")?;
     stopped()?;
+    media_inventory(root, "stopped")?;
     cmd(&["shell",&format!("sqlite3 -batch -bail {DATABASE} 'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;'")])?;
     let sql = history_fixture_sql::EMPTY_CHUNK_FIXTURE_TO_V5.replace('\'', "'\"'\"'");
     cmd(&["shell", &format!("sqlite3 -batch -bail {DATABASE} '{sql}'")])?;
+    require_stopped_app()?;
+    // FULL auto-vacuum can free pages during conversion, bypassing the
+    // low-space VACUUM barrier. Keep pages on the tiny stopped emulator
+    // fixture only, before seeding history. Leave app policy unchanged.
+    let layout = cmd(&["shell", &format!("sqlite3 -batch -bail {DATABASE} 'PRAGMA auto_vacuum; PRAGMA auto_vacuum=NONE; VACUUM; PRAGMA auto_vacuum; PRAGMA quick_check;'")])?;
+    let fields: Vec<_> = layout.split_whitespace().collect();
+    if !matches!(fields.as_slice(), ["0" | "1" | "2", "0", "ok"]) {
+        return Err(format!("Legacy fixture must retain unused pages for explicit reclaim: {layout}"));
+    }
+    receipt(root, "fixture_layout.txt", &layout)?;
+    println!("Migration fixture auto_vacuum before={} after=0 quick_check=ok", fields[0]);
     require_stopped_app()?;
     println!(
         "{}",

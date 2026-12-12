@@ -287,6 +287,28 @@ pub const SOURCES: &[AndroidSource] = &[
 "####,
     },
     AndroidSource {
+        path: "res/values-zh-rCN/strings.xml",
+        contents: r####"
+<resources>
+    <string name="app_name">tenfold</string>
+</resources>
+"####,
+    },
+    AndroidSource {
+        path: "res/values-zh-rCN/notification_strings.xml",
+        contents: r####"
+<resources>
+    <string name="timer_live_update_channel_name">实时计时</string>
+    <string name="timer_live_update_channel_description">在通知栏和澎湃系统顶部显示进行中的计时。</string>
+    <string name="micro_break_channel_name">微休息提醒</string>
+    <string name="micro_break_channel_description">专注开始、进入 15 秒微休息和恢复专注时提醒。</string>
+    <string name="xiaomi_timer_action_open">打开</string>
+    <string name="xiaomi_timer_action_pause">暂停</string>
+    <string name="xiaomi_timer_action_pause_all">暂停全部</string>
+</resources>
+"####,
+    },
+    AndroidSource {
         path: "res/values-en/notification_strings.xml",
         contents: r####"
 <resources>

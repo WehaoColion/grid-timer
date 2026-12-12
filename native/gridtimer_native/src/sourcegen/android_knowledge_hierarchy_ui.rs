@@ -863,6 +863,10 @@ private fun Modifier.archiveRowChrome(fill: Color, edge: Color): Modifier = draw
 }
 
 @Composable
+private fun hierarchyItemCount(count: Int): String =
+    if (count == 1) localizedUiText("1 个子项") else count.toString() + " " + localizedUiText("个子项")
+
+@Composable
 private fun KnowledgeHierarchyRow(node: KnowledgeHierarchyNode, index: KnowledgeHierarchy,
     modifier: Modifier = Modifier, enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null, onOpen: () -> Unit) {
@@ -885,8 +889,9 @@ private fun KnowledgeHierarchyRow(node: KnowledgeHierarchyNode, index: Knowledge
                     index.issues[node.id] == KnowledgeHierarchyIssue.IDENTITY_CONFLICT -> "记录编号冲突，已保护原页面和旧文件夹，暂停修改"
                     node.note?.encryption != null -> "加密页面"
                     index.issues.containsKey(node.id) -> "上级不可用，已放在目录中"
-                    !node.writable -> "只读 · ${index.children(node.id).size} 个子项"
-                    else -> "${if (node.isFolder) "文件夹" else "页面"} · ${index.children(node.id).size} 个子项"
+                    !node.writable -> localizedUiText("只读") + " · " + hierarchyItemCount(index.children(node.id).size)
+                    else -> localizedUiText(if (node.isFolder) "文件夹 ·" else "页面 ·") +
+                        " " + hierarchyItemCount(index.children(node.id).size)
                 }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(16.dp))
@@ -916,8 +921,9 @@ private fun KnowledgeHierarchyInlineRow(
         issue == KnowledgeHierarchyIssue.IDENTITY_CONFLICT -> "记录编号冲突，暂不能打开"
         node.note?.encryption != null -> "加密页面"
         issue != null -> "上级不可用，已放在目录中"
-        !node.writable -> if (descendantCount > 0) "只读 · ${descendantCount} 个子项" else "只读"
-        descendantCount > 0 -> "${descendantCount} 个子项"
+        !node.writable -> localizedUiText("只读") +
+            if (descendantCount > 0) " · " + hierarchyItemCount(descendantCount) else ""
+        descendantCount > 0 -> hierarchyItemCount(descendantCount)
         else -> null
     }
     Row(
@@ -959,6 +965,7 @@ private object KnowledgeWordPreviewBridge {
     @JvmStatic private external fun nativePreview(input: ByteArray, attachmentSha256: String?): String?
     @JvmStatic private external fun nativeCreateTextCopy(input: ByteArray): ByteArray?
     @JvmStatic private external fun nativeCreateTextPdf(input: ByteArray): ByteArray?
+    @JvmStatic private external fun nativeRestorePdfCharacters(pdf: ByteArray, characters: ByteArray): ByteArray?
     @JvmStatic private external fun nativeCreateFormattedCopy(source: ByteArray, changes: ByteArray): ByteArray?
     fun preview(input: ByteArray, attachmentSha256: String?): String? =
         if (available) nativePreview(input, attachmentSha256) else null
@@ -966,6 +973,8 @@ private object KnowledgeWordPreviewBridge {
         if (available) nativeCreateTextCopy(input) else null
     fun createTextPdf(input: ByteArray): ByteArray? =
         if (available) nativeCreateTextPdf(input) else null
+    fun restorePdfCharacters(pdf: ByteArray, characters: java.util.BitSet): ByteArray =
+        if (available && !characters.isEmpty()) nativeRestorePdfCharacters(pdf, characters.toByteArray()) ?: pdf else pdf
     fun createFormattedCopy(source: ByteArray, changes: ByteArray): ByteArray? =
         if (available) nativeCreateFormattedCopy(source, changes) else null
 }
@@ -1522,10 +1531,10 @@ private fun KnowledgeHierarchyActions(index: KnowledgeHierarchy, parentId: Strin
     LaunchedEffect(busy, node?.writable, parentId) {
         if (busy || node?.writable != true) managementOpen = false
     }
-    // This stationary panel is separate from the title spring. Reuse its bounded
-    // hardware layer across title frames. Child interactions still invalidate it.
+    // Keep the display list independent from the title without allocating a
+    // transparent intermediate surface for an already opaque button panel.
     Column(Modifier.fillMaxWidth().graphicsLayer {
-        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
     }, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -1608,11 +1617,15 @@ internal fun KnowledgeHierarchyPanel(index: KnowledgeHierarchy, parentId: String
     val canInteract = active && !busy
     val children = index.children(parentId)
     val node = index.nodes[parentId]
+    val childCountLabel = localizedUiText("子项") + " " + children.size
+    val createChildrenLabel = localizedUiText("新建子页面或子文件夹")
+    val moreActionsLabel = localizedUiText("更多页面操作")
     val canCreate = index.mayCreateInside(parentId)
     val canEdit = node?.writable == true
     val canConvert = canEdit && node?.note?.document?.knowledge?.get("database")?.let { it != kotlinx.serialization.json.JsonNull } != true
     var menu by remember(workspace, parentId) { mutableStateOf<String?>(null) }
     var expanded by rememberSaveable(workspace, parentId) { mutableStateOf(true) }
+    val expansionLabel = localizedUiText(if (expanded && children.isNotEmpty()) "已展开" else "已收起")
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
@@ -1668,19 +1681,19 @@ internal fun KnowledgeHierarchyPanel(index: KnowledgeHierarchy, parentId: String
                     if (children.isEmpty()) onBrowse(parentId) else expanded = !expanded
                 }
             }, modifier = Modifier.heightIn(min = 48.dp).semantics {
-                contentDescription = "子项，共 ${children.size} 项"
-                stateDescription = if (expanded && children.isNotEmpty()) "已展开" else "已收起"
+                contentDescription = childCountLabel
+                stateDescription = expansionLabel
             }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("子项 ${children.size}", maxLines = 1, softWrap = false)
+                    Text(childCountLabel, maxLines = 1, softWrap = false)
                     if (children.isNotEmpty()) Text("▾", modifier = Modifier.graphicsLayer { rotationZ = chevronRotation })
                 }
             }
             Box {
                 TextButton(enabled = canInteract && canCreate, onClick = {
                     if (mayInteract() && latestIndex.mayCreateInside(parentId)) menu = "create"
-                }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "新建子页面或子文件夹" }) {
-                    Text("新建 ▾", maxLines = 1, softWrap = false)
+                }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = createChildrenLabel }) {
+                    Text(localizedUiText("新建") + " ▾", maxLines = 1, softWrap = false)
                 }
                 DropdownMenu(expanded = menu == "create" && canInteract && canCreate,
                     onDismissRequest = { menu = null }) {
@@ -1693,8 +1706,8 @@ internal fun KnowledgeHierarchyPanel(index: KnowledgeHierarchy, parentId: String
             Box {
                 TextButton(enabled = canInteract && canEdit, onClick = {
                     if (mayInteract() && latestIndex.nodes[parentId]?.writable == true) menu = "more"
-                }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "更多页面操作" }) {
-                    Text("更多 ▾", maxLines = 1, softWrap = false)
+                }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = moreActionsLabel }) {
+                    Text(localizedUiText("更多") + " ▾", maxLines = 1, softWrap = false)
                 }
                 DropdownMenu(expanded = menu == "more" && canInteract && canEdit,
                     onDismissRequest = { menu = null }) {
@@ -1749,7 +1762,8 @@ private class KnowledgeDirectoryMotion(initialOffset: Float) {
     // re-recorded the surrounding content on the API 35 simulator.
     val titleLayer: Modifier = Modifier.graphicsLayer {
         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
-        translationX = size.width * translation.value
+        // Avoid resampling text at fractional positions on every spring frame.
+        translationX = kotlin.math.round(size.width * translation.value)
     }
 
     suspend fun settle(active: Boolean) {
@@ -2129,7 +2143,7 @@ private fun KnowledgeHierarchyBrowserFrame(index: KnowledgeHierarchy, parentId: 
                                     maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontWeight = FontWeight.SemiBold, color = archive.ink))
-                                Text(displayedIds.size.toString() + " 个子项",
+                                Text(hierarchyItemCount(displayedIds.size),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = archive.ink.copy(alpha = 0.70f))
                             }
