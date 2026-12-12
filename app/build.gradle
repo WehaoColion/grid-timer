@@ -1,3 +1,4 @@
+// v3.0.3.43 - Isolate live timer readings and keep timer cards stable.
 // v3.0.3.42 - Separate keyboard dismissal from document navigation.
 // v3.0.3.40 - Localize nested page actions and verify live game notification delivery.
 // v3.0.3.39 - Keep unclassified virtual digits on the live editor selection.
@@ -271,8 +272,8 @@ android {
         applicationId 'com.ofairyo.gridtimer'
         minSdk 26
         targetSdk 34
-        versionCode 30176
-        versionName '3.0.3.42'
+        versionCode 30177
+        versionName '3.0.3.43'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         manifestPlaceholders.xiaomiAppId = ''
         manifestPlaceholders.xiaomiBuildTypeDebug = 'true'

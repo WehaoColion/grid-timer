@@ -209,6 +209,15 @@ internal fun AndroidUpdateEntry.toClipboardText(): String = buildString {
 
 internal val androidUpdateHistory: List<AndroidUpdateEntry> = listOf(
     AndroidUpdateEntry(
+        version = "3.0.3.43",
+        updatedAt = "",
+        summary = "减少计时读数闪烁和滑动卡顿",
+        sections = listOf(AndroidUpdateSection("计时", listOf(
+            "秒数变化时，表针和读数单独刷新。窄屏上的时间数字按可用宽度排版，避免每秒反复缩放。",
+            "滚回顶部时直接显示计时面板。暂停后新增记录时，保留原有统计，等新数字算好再更新。"
+        )))
+    ),
+    AndroidUpdateEntry(
         version = "3.0.3.42",
         updatedAt = "",
         summary = "处理知识页连续输入后返回仍停在编辑器的问题",

@@ -33,29 +33,8 @@ pub fn render(path: &str, base: &str) -> Result<String, String> {
     let mut source = base.to_owned();
     replace(
         &mut source,
-        "val sweepAngle = if (isRunning) secondFraction * 360f else 208f",
-        "// Pausing freezes the actual progress instead of snapping to a decorative angle.\n    val sweepAngle = secondFraction * 360f",
-    )?;
-    replace(
-        &mut source,
         "modifier = Modifier.animateItemPlacement(animationSpec = timerTilePlacementAnimation),",
         "// Placement motion belongs to an explicit reorder, not a timer state update.\n                    modifier = if (dragSession != null || pendingCommittedSlotOrder != null) {\n                        Modifier.animateItemPlacement(animationSpec = timerTilePlacementAnimation)\n                    } else {\n                        Modifier\n                    },",
-    )?;
-    section(
-        &mut source,
-        "private fun TimerTile(\n",
-        "@Composable\nprivate fun TimerTileBodyText(",
-        |part| {
-            let begin = part
-                .find("                        if (slotStatusLabel.isNotBlank()) {")
-                .ok_or("timer status layout missing")?;
-            let finish = part[begin..]
-                .find("\n                    }\n\n                }")
-                .map(|offset| begin + offset)
-                .ok_or("timer footer layout missing")?;
-            part.replace_range(begin..finish, TILE_STATUS);
-            Ok(())
-        },
     )?;
     section(
         &mut source,
@@ -137,26 +116,3 @@ pub fn render(path: &str, base: &str) -> Result<String, String> {
     )?;
     Ok(source)
 }
-
-const TILE_STATUS: &str = r####"                        // Reserve both lines even when the async statistics are not ready.
-                        // A pause must not resize the card or displace the next grid row.
-                        Text(
-                            text = slotStatusLabel,
-                            minLines = 2,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = signalAccent.copy(alpha = if (isRunning) 0.90f else 0.74f),
-                                lineHeight = 20.sp
-                            )
-                        )
-                        Text(
-                            text = footerLabel,
-                            minLines = 2,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                                lineHeight = 20.sp
-                            )
-                        )"####;
