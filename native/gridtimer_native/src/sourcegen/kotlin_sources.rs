@@ -34455,7 +34455,8 @@ fun GridTimerRoot(
                         backgroundAlpha = background.alpha, scale = homeScale, pageAlpha = homeAlpha,
                         lift = homeLift, cornerRadius = safeHomeCornerRadius
                     )
-                    if (!covered) drawRect(brush = backdrop)
+                    if (selectedDestination == HomeNavigationDestination.BOARD) drawRect(background)
+                    else if (!covered) drawRect(brush = backdrop)
                 }
             }
         ) {
@@ -35771,7 +35772,7 @@ private fun TimerHomeScreen(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(contentType = "timer-header", span = { GridItemSpan(maxLineSpan) }) {
                 HeaderBlock(
                     clock = boardClock,
                     activeCount = activeSlots.size,
@@ -35799,7 +35800,7 @@ private fun TimerHomeScreen(
                 )
             }
 
-            itemsIndexed(orderedSlots, key = { _, slot -> slot.id }) { index, slot ->
+            itemsIndexed(orderedSlots, key = { _, slot -> slot.id }, contentType = { _, _ -> "timer-tile" }) { index, slot ->
                 val isDraggedPlaceholder = draggedSlotId == slot.id
                 TimerTile(
                     modifier = Modifier.animateItemPlacement(animationSpec = timerTilePlacementAnimation),
@@ -36436,26 +36437,11 @@ private fun HeaderCardFrame(
     val sectionSpacing = if (compactLayout) 20.dp else 24.dp
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.panel.copy(alpha = 0.94f),
+        color = MaterialTheme.colorScheme.panel,
         shape = RoundedCornerShape(32.dp),
-        shadowElevation = 18.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.glassStroke)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            center = Offset(100f, 60f),
-                            radius = 560f
-                        )
-                    )
-            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -36821,12 +36807,11 @@ private fun FocusCommandDeck(
     val contentPadding = if (compactLayout) 16.dp else 20.dp
     val contentSpacing = if (compactLayout) 14.dp else 16.dp
 
-    SmartisanCardSurface(
-        accent = accent,
+    Surface(
         shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.panelSecondary,
-        shadowElevation = 6.dp,
-        borderColor = accent.copy(alpha = 0.18f)
+        color = MaterialTheme.colorScheme.panelSecondary,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.18f))
     ) {
         Column(
             modifier = Modifier
@@ -36919,7 +36904,17 @@ private fun FocusCommandDeck(
 
 @Composable
 private fun FocusElapsedBadge(elapsed: State<Long>, accent: Color) {
-    MiniChromeBadge(label = formatLongDuration(elapsed.value), accent = accent)
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = accent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.15f))
+    ) {
+        TimerReadout(
+            elapsed, compact = false,
+            style = MaterialTheme.typography.labelMedium.copy(color = accent, fontWeight = FontWeight.Medium),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
 }
 
 @Composable
@@ -37881,17 +37876,6 @@ private fun TimerTile(
         animationSpec = tween(220),
         label = "tile-border"
     )
-    val tileShadow by animateDpAsState(
-        targetValue = when {
-            isHiddenPlaceholder -> 0.dp
-            isDragging -> 24.dp
-            pressed -> 5.dp
-            isRunning -> 14.dp
-            else -> 8.dp
-        },
-        animationSpec = componentShadowSpring,
-        label = "tile-shadow"
-    )
     val tileLift by animateFloatAsState(
         targetValue = if (pressed && !isDragging) 2f else 0f,
         animationSpec = componentPressSpring,
@@ -37937,6 +37921,11 @@ private fun TimerTile(
         .fillMaxWidth()
         .heightIn(min = 300.dp)
         .graphicsLayer {
+            // Keep static tiles as bounded layers during scrolling. A dragged
+            // tile needs its exterior shadow and a running dial changes every second.
+            compositingStrategy = if (!isRunning && !isDragging && !isHiddenPlaceholder)
+                androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+            else androidx.compose.ui.graphics.CompositingStrategy.Auto
             alpha = visualAlpha
             translationY = tileLift
             scaleX = tileScale
@@ -37981,40 +37970,15 @@ private fun TimerTile(
         Surface(
             modifier = surfaceModifier,
             shape = RoundedCornerShape(26.dp),
-            color = if (isHiddenPlaceholder) Color.Transparent else MaterialTheme.colorScheme.panel,
-            tonalElevation = if (isHiddenPlaceholder) 0.dp else if (isRunning) 4.dp else 1.dp,
-            shadowElevation = if (isHiddenPlaceholder) 0.dp else tileShadow,
+            color = when {
+                isHiddenPlaceholder -> Color.Transparent
+                isRunning -> homeAccent.mixOverDock(MaterialTheme.colorScheme.panel, 0.05f)
+                else -> MaterialTheme.colorScheme.panel
+            },
+            shadowElevation = if (isDragging && !isHiddenPlaceholder) 16.dp else 0.dp,
             border = if (isHiddenPlaceholder) null else BorderStroke(1.dp, borderColor)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.surface,
-                                    MaterialTheme.colorScheme.panel,
-                                    homeAccent.copy(alpha = if (isRunning) 0.10f else 0.028f)
-                                ),
-                                endY = 560f
-                            )
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = if (pressed) 0.16f else 0.12f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(64f, 24f),
-                                radius = 240f
-                            )
-                        )
-                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -61710,7 +61674,6 @@ mod tests {
         assert!(tile.contains(".heightIn(min = 300.dp)"));
         assert!(!tile.contains(".aspectRatio(1f)"));
         assert!(!tile.contains("maxLines = 3"));
-        assert!(tile.matches(".matchParentSize()").count() >= 2);
         assert!(screen.contains(".wrapContentHeight(align = Alignment.Top, unbounded = true)"));
         assert!(tile.contains("maxWidth < 156.dp || LocalDensity.current.fontScale > 1.15f"));
         assert!(tile.contains("private fun TimerTileBodyText("));

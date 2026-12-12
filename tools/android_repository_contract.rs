@@ -283,8 +283,8 @@ fn require_single_archive_row_surface(source: &str) -> Result<(), String> {
 
 fn require_knowledge_render_profile(source: &str) -> Result<(), String> {
     for required in [
-        "shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK) 0.dp else 20.dp",
-        "shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK) 0.dp else indicatorLift",
+        "shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK || selectedDestination == HomeNavigationDestination.BOARD) 0.dp else 20.dp",
+        "shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK || selectedDestination == HomeNavigationDestination.BOARD) 0.dp else indicatorLift",
         "selectedDestination != HomeNavigationDestination.NOTEBOOK",
         "livePulse = if (selectedDestination == HomeNavigationDestination.NOTEBOOK) null else runningPulse",
     ] {
@@ -674,7 +674,7 @@ mod tests {
     fn knowledge_dock_shadow_regression_is_rejected() {
         assert!(require_knowledge_render_profile(PERFORMANCE_OVERRIDE_SOURCE).is_ok());
         let historical = PERFORMANCE_OVERRIDE_SOURCE.replace(
-            "shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK) 0.dp else 20.dp",
+            "shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK || selectedDestination == HomeNavigationDestination.BOARD) 0.dp else 20.dp",
             "shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK) 2.dp else 20.dp");
         assert!(require_knowledge_render_profile(&historical).unwrap_err().contains("zero elevation"));
     }

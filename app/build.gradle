@@ -1,3 +1,4 @@
+// v3.0.3.44 - Draw visible timer readings together and reduce board overdraw.
 // v3.0.3.43 - Isolate live timer readings and keep timer cards stable.
 // v3.0.3.42 - Separate keyboard dismissal from document navigation.
 // v3.0.3.40 - Localize nested page actions and verify live game notification delivery.
@@ -272,8 +273,8 @@ android {
         applicationId 'com.ofairyo.gridtimer'
         minSdk 26
         targetSdk 34
-        versionCode 30177
-        versionName '3.0.3.43'
+        versionCode 30178
+        versionName '3.0.3.44'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         manifestPlaceholders.xiaomiAppId = ''
         manifestPlaceholders.xiaomiBuildTypeDebug = 'true'

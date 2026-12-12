@@ -26,7 +26,7 @@ pub fn render(path: &str, base: &str) -> Result<String, String> {
     replace_once(&mut source, "import androidx.lifecycle.LifecycleEventObserver\n",
         "import androidx.lifecycle.LifecycleEventObserver\nimport androidx.lifecycle.repeatOnLifecycle\n")?;
     replace_once(&mut source, "import androidx.compose.ui.draw.drawBehind\n",
-        "import androidx.compose.ui.draw.drawBehind\nimport androidx.compose.ui.draw.drawWithCache\n")?;
+        "import androidx.compose.ui.draw.drawBehind\nimport androidx.compose.ui.draw.drawWithCache\nimport androidx.compose.ui.text.drawText\nimport androidx.compose.ui.semantics.text as timerText\n")?;
     replace_once(
         &mut source,
         "import androidx.compose.ui.graphics.Brush\n",
@@ -158,24 +158,54 @@ private fun rememberElapsed(slot: TimerSlot, clock: State<Long>, visible: Boolea
 }
 
 @Composable
-private fun TimerReadout(elapsedMillis: State<Long>, compact: Boolean, style: TextStyle) {
-    val reading = if (compact) formatCompactTimerDuration(elapsedMillis.value) else formatLongDuration(elapsedMillis.value)
-    val instrument = style.instrumentStyle()
-    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    // Monospace digits have identical advances. Fit the format before drawing,
-    // never by mutating font size from a post-layout callback on each tick.
-    val sample = buildString { for (ch in reading) append(if (ch in '0'..'9') '0' else ch) }
-    BoxWithConstraints {
-        val width = constraints.maxWidth
-        val fitted = remember(measurer, instrument, width, sample) {
-            val natural = measurer.measure(
-                text = androidx.compose.ui.text.AnnotatedString(sample),
-                style = instrument, softWrap = false, maxLines = 1
-            ).size.width.coerceAtLeast(1)
-            if (width >= natural) instrument
-            else instrument.scaledBy((width - 1).coerceAtLeast(1).toFloat() / natural)
+private fun TimerReadout(
+    elapsedMillis: State<Long>,
+    compact: Boolean,
+    style: TextStyle,
+    modifier: Modifier = Modifier
+) {
+    val reading = remember(elapsedMillis, compact) {
+        androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+            if (compact) formatCompactTimerDuration(elapsedMillis.value) else formatLongDuration(elapsedMillis.value)
         }
-        Text(text = reading, style = fitted, maxLines = 1, softWrap = false)
+    }
+    // Only a format change (e.g. crossing 100 hours) can resize a monospaced readout.
+    val sample by remember(reading) {
+        androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
+            buildString { for (ch in reading.value) append(if (ch in '0'..'9') '0' else ch) }
+        }
+    }
+    val instrument = style.instrumentStyle()
+    val ink = if (style.color == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else style.color
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = modifier) {
+        val width = constraints.maxWidth
+        val layout = remember(measurer, instrument, width, sample) {
+            val text = androidx.compose.ui.text.AnnotatedString(sample)
+            val natural = measurer.measure(
+                text = text, style = instrument, softWrap = false, maxLines = 1
+            )
+            if (width >= natural.size.width) natural else measurer.measure(
+                text = text,
+                style = instrument.scaledBy((width - 1).coerceAtLeast(1).toFloat() / natural.size.width),
+                softWrap = false, maxLines = 1
+            )
+        }
+        // The badge, tile and hands observe the same clock snapshot during draw.
+        // Keep actual text available to accessibility even when no layout is requested.
+        Canvas(
+            modifier = Modifier
+                .size(with(density) { layout.size.width.toDp() }, with(density) { layout.size.height.toDp() })
+                .graphicsLayer { }
+                .semantics { timerText = androidx.compose.ui.text.AnnotatedString(reading.value) }
+        ) {
+            val live = measurer.measure(
+                text = androidx.compose.ui.text.AnnotatedString(reading.value),
+                style = layout.layoutInput.style, softWrap = false, maxLines = 1
+            )
+            drawText(live, color = ink)
+        }
     }
 }
 
