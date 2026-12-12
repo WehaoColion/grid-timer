@@ -1,3 +1,5 @@
+[Android 3.0.3.46 恢复完成后先用计时，问答保留阅读位置](android/release_notes_v3.0.3.46.md)。
+
 [Android 3.0.3.45 减少计时卡片滚动时的绘制开销](android/release_notes_v3.0.3.45.md)。
 
 [Android 3.0.3.44 同步计时读数，减少滑动时的重复绘制](android/release_notes_v3.0.3.44.md)。

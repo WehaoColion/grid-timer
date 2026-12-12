@@ -1,3 +1,4 @@
+// v3.0.3.46 - Restore verified timer controls and preserve chat reading position.
 // v3.0.3.45 - Paint timer card edges directly during scroll.
 // v3.0.3.44 - Draw visible timer readings together and reduce board overdraw.
 // v3.0.3.43 - Isolate live timer readings and keep timer cards stable.
@@ -274,8 +275,8 @@ android {
         applicationId 'com.ofairyo.gridtimer'
         minSdk 26
         targetSdk 34
-        versionCode 30179
-        versionName '3.0.3.45'
+        versionCode 30180
+        versionName '3.0.3.46'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         manifestPlaceholders.xiaomiAppId = ''
         manifestPlaceholders.xiaomiBuildTypeDebug = 'true'

@@ -221,6 +221,7 @@ const EN_UI_GAP_TRANSLATIONS: &[(&str, &str)] = &[
     ("工作台", "Workspace"),
     ("计时", "Timer"),
     ("知识", "Knowledge"),
+    ("回到最新回复", "Jump to latest reply"),
     ("正在恢复本机数据", "Restoring local data"),
     ("数据准备完成后自动进入工作台", "The workspace will open when your data is ready"),
     ("常用位置", "Frequent destinations"),
