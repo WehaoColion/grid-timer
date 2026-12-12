@@ -1,3 +1,4 @@
+// v3.0.3.47 - Integrate verified startup and chat reading on the 3.0.3.44 timer renderer.
 // v3.0.3.44 - Draw visible timer readings together and reduce board overdraw.
 // v3.0.3.43 - Isolate live timer readings and keep timer cards stable.
 // v3.0.3.42 - Separate keyboard dismissal from document navigation.
@@ -273,8 +274,8 @@ android {
         applicationId 'com.ofairyo.gridtimer'
         minSdk 26
         targetSdk 34
-        versionCode 30178
-        versionName '3.0.3.44'
+        versionCode 30181
+        versionName '3.0.3.47'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         manifestPlaceholders.xiaomiAppId = ''
         manifestPlaceholders.xiaomiBuildTypeDebug = 'true'
