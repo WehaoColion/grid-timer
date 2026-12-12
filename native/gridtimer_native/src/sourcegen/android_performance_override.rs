@@ -250,18 +250,13 @@ private fun AmbientBackdrop(hasRunningSlots: Boolean) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 26.dp)
                             .height(3.dp)
-                            .drawBehind {
-                                val pulse = runningHighlight.value
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            categoryAccent.copy(alpha = 0.16f + pulse * 0.24f),
-                                            Color.Transparent
-                                        )
-                                    )
+                            .drawWithCache {
+                                val stripe = Brush.horizontalGradient(
+                                    listOf(Color.Transparent, categoryAccent, Color.Transparent)
                                 )
+                                onDrawBehind { drawRect(brush = stripe, alpha = 0.16f + runningHighlight.value * 0.24f) }
                             }
                     )
                 }

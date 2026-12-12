@@ -36427,6 +36427,47 @@ private fun HeaderBlock(
     }
 }
 
+private val LocalTimerPanel = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+// The board insets all card content. Paint the rim directly instead of clipping
+// every descendant of a large, rounded Surface during a scroll.
+@Composable
+private fun TimerPanel(
+    radius: Dp,
+    color: Color,
+    edge: Color,
+    modifier: Modifier = Modifier,
+    lifted: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val highlight = MaterialTheme.colorScheme.topHighlight
+    val frame = if (lifted) modifier.graphicsLayer {
+        shape = RoundedCornerShape(radius)
+        shadowElevation = 16.dp.toPx()
+    } else modifier
+    CompositionLocalProvider(
+        LocalTimerPanel provides true,
+        androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface
+    ) {
+        Box(
+            modifier = frame.drawWithCache {
+                val rim = 1.dp.toPx()
+                val inset = rim / 2f
+                val r = min(radius.toPx(), size.minDimension / 2f)
+                val inner = (r - inset).coerceAtLeast(0f)
+                val edgeSize = Size((size.width - rim).coerceAtLeast(0f), (size.height - rim).coerceAtLeast(0f))
+                val stroke = Stroke(width = rim)
+                onDrawBehind {
+                    drawRoundRect(color, cornerRadius = CornerRadius(r, r))
+                    drawRoundRect(edge, Offset(inset, inset), edgeSize, CornerRadius(inner, inner), style = stroke)
+                    drawLine(highlight, Offset(r, rim), Offset(size.width - r, rim), strokeWidth = rim)
+                }
+            },
+            propagateMinConstraints = true
+        ) { content() }
+    }
+}
+
 @Composable
 private fun HeaderCardFrame(
     modifier: Modifier = Modifier,
@@ -36435,27 +36476,13 @@ private fun HeaderCardFrame(
 ) {
     val cardPadding = if (compactLayout) 20.dp else 24.dp
     val sectionSpacing = if (compactLayout) 20.dp else 24.dp
-    Surface(
+    TimerPanel(
         modifier = modifier,
+        radius = 32.dp,
         color = MaterialTheme.colorScheme.panel,
-        shape = RoundedCornerShape(32.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.glassStroke)
+        edge = MaterialTheme.colorScheme.glassStroke
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                MaterialTheme.colorScheme.topHighlight,
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
             Column(
                 modifier = Modifier
                     .animateContentSize(animationSpec = headerResizeSpring)
@@ -36807,11 +36834,10 @@ private fun FocusCommandDeck(
     val contentPadding = if (compactLayout) 16.dp else 20.dp
     val contentSpacing = if (compactLayout) 14.dp else 16.dp
 
-    Surface(
-        shape = RoundedCornerShape(28.dp),
+    TimerPanel(
+        radius = 28.dp,
         color = MaterialTheme.colorScheme.panelSecondary,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.18f))
+        edge = accent.copy(alpha = 0.18f)
     ) {
         Column(
             modifier = Modifier
@@ -37967,32 +37993,18 @@ private fun TimerTile(
     }
 
     val surfaceContent: @Composable () -> Unit = {
-        Surface(
+        TimerPanel(
             modifier = surfaceModifier,
-            shape = RoundedCornerShape(26.dp),
+            radius = 26.dp,
             color = when {
                 isHiddenPlaceholder -> Color.Transparent
                 isRunning -> homeAccent.mixOverDock(MaterialTheme.colorScheme.panel, 0.05f)
                 else -> MaterialTheme.colorScheme.panel
             },
-            shadowElevation = if (isDragging && !isHiddenPlaceholder) 16.dp else 0.dp,
-            border = if (isHiddenPlaceholder) null else BorderStroke(1.dp, borderColor)
+            lifted = isDragging && !isHiddenPlaceholder,
+            edge = if (isHiddenPlaceholder) Color.Transparent else borderColor
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    MaterialTheme.colorScheme.topHighlight,
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
                 if (isRunning) {
                     Box(
                         modifier = Modifier
@@ -38565,7 +38577,7 @@ private fun ChromeIconButton(
             ),
         shape = RoundedCornerShape(15.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shadowElevation = shadow,
+        shadowElevation = if (LocalTimerPanel.current) 0.dp else shadow,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.14f))
     ) {
         Box(
@@ -38586,7 +38598,7 @@ private fun SlotBadge(id: Int) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.chrome,
-        shadowElevation = 2.dp,
+        shadowElevation = if (LocalTimerPanel.current) 0.dp else 2.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
     ) {
         InstrumentText(
@@ -43432,7 +43444,7 @@ internal fun PhysicalButton(
             shape = shape,
             color = container,
             contentColor = contentColor,
-            shadowElevation = shadow,
+            shadowElevation = if (LocalTimerPanel.current) 0.dp else shadow,
             border = BorderStroke(1.dp, borderColor)
         ) {
             Box {
