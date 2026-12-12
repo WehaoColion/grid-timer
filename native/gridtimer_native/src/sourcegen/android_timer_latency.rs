@@ -355,7 +355,7 @@ fn screen(base: &str) -> Result<String, String> {
     let mut source = base.to_owned();
     replace(&mut source,
         "                                    topDockPadding = appTopPadding,",
-        "                                    tickEnabled = !detailOverlayVisible && !historyVisible,\n                                    topDockPadding = appTopPadding,")?;
+        "                                    tickEnabled = !detailOverlayVisible && !historyVisible && quickActionSlot == null,\n                                    topDockPadding = appTopPadding,")?;
     replace(&mut source,
         "private fun TimerHomeScreen(\n    appData: AppData,\n    uiIndex: AppDataUiIndex,",
         "private fun TimerHomeScreen(\n    appData: AppData,\n    uiIndex: AppDataUiIndex,\n    tickEnabled: Boolean,")?;
@@ -368,15 +368,7 @@ fn screen(base: &str) -> Result<String, String> {
     let mut new = old.clone();
     replace(&mut new, "    val summaryNow = rememberCurrentTimeMillis(tickMillis = 60_000L)",
         "    val summaryNow = rememberCurrentTimeMillis(tickMillis = 60_000L, enabled = tickEnabled)")?;
-    replace(&mut new, "                    slot = slot,\n                    displayIndex = index + 1,",
-        "                    slot = slot,\n                    tickEnabled = tickEnabled,\n                    displayIndex = index + 1,")?;
-    replace(&mut new, "                slot = draggedSlot,\n                displayIndex = draggedDisplayIndex,",
-        "                slot = draggedSlot,\n                tickEnabled = tickEnabled,\n                displayIndex = draggedDisplayIndex,")?;
     replace(&mut source, &old, &new)?;
-    replace(&mut source, "private fun TimerTile(\n    modifier: Modifier = Modifier,\n    slot: TimerSlot,",
-        "private fun TimerTile(\n    modifier: Modifier = Modifier,\n    slot: TimerSlot,\n    tickEnabled: Boolean = true,")?;
-    replace(&mut source, "    val isHiddenPlaceholder = visualAlpha <= 0.01f\n    val elapsedNow = rememberCurrentTimeMillis(tickMillis = 1_000L, enabled = isRunning)",
-        "    val isHiddenPlaceholder = visualAlpha <= 0.01f\n    val elapsedNow = rememberCurrentTimeMillis(tickMillis = 1_000L, enabled = isRunning && tickEnabled && !isHiddenPlaceholder)")?;
     let old = section(
         &source,
         "    val latestSession = remember(sessions) {",
@@ -405,7 +397,8 @@ fn screen(base: &str) -> Result<String, String> {
 }
 
 const DETAIL_STATS: &str = r####"    val detailRequest = remember(TimerReferenceKey(sessions), currentDayWindow) { Any() }
-    val detailStats = rememberTimerComputation(detailRequest, EmptyTimerDetailStats) {
+    val detailScope = remember(workspaceKey, slot.id, currentDayWindow, sessions.isEmpty()) { Any() }
+    val detailStats = rememberTimerComputation(detailRequest, EmptyTimerDetailStats, retentionScope = detailScope) {
         TimerDetailStats(
             sessions.maxByOrNull(TimerSession::endedAtEpochMillis),
             sessions.maxByOrNull(TimerSession::durationMillis),
@@ -557,6 +550,7 @@ pub(super) mod tests {
         ));
         assert!(source.contains("result?.scope === retentionScope"));
         assert!(source.contains("tickEnabled = !detailOverlayVisible && !historyVisible"));
-        assert!(source.contains("enabled = isRunning && tickEnabled && !isHiddenPlaceholder"));
+        assert!(source.contains("enabled = tickEnabled && activeSlots.isNotEmpty()"));
+        assert!(source.contains("rememberElapsed(slot, clock, visible = !isHiddenPlaceholder)"));
     }
 }

@@ -225,8 +225,8 @@ pub fn render(path: &str, source: &str) -> Result<String, String> {
     )?;
     replace_exact(
         &mut output,
-        "text = slotStatusLabel,",
-        "text = localizedTileStatus(isRunning, isOnBreak, phaseRemainingMillis, slot.runningSinceEpochMillis?.let { formatMomentLabel(it, elapsedNow) }.orEmpty(), isBlankSlate, todayDuration, latestSession?.let { formatMomentLabel(it.endedAtEpochMillis, elapsedNow) }.orEmpty(), slotStatusLabel),",
+        "text = status,\n            minLines = 2, maxLines = 2,",
+        "text = localizedTileStatus(isRunning, isOnBreak, phaseRemainingMillis, runningSinceLabel, isBlankSlate, todayDuration, latestFinishLabel, status),\n            minLines = 2, maxLines = 2,",
         1,
     )?;
     replace_exact(

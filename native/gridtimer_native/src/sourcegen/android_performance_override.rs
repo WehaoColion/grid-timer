@@ -70,24 +70,21 @@ fn replace_section(
 fn render_screen(base: &str) -> Result<String, String> {
     let mut rendered = base.to_string();
 
-    // Knowledge has its own opaque archive surface. The dashboard's three
-    // screen-sized gradients and continuous timer glow are not visible behind
-    // it; don't make the renderer blend them on every navigation frame.
+    // Knowledge covers the backdrop. The board uses an opaque fill so a tick
+    // or a scroll does not blend three screen-sized gradients.
     replace_once(
         &mut rendered,
         "            if (!oledTheme) {\n                AmbientBackdrop(hasRunningSlots = hasRunningSlots)\n            }",
-        "            if (!oledTheme && selectedDestination != HomeNavigationDestination.NOTEBOOK) {\n                AmbientBackdrop(hasRunningSlots = hasRunningSlots)\n            }",
+        "            if (!oledTheme && selectedDestination != HomeNavigationDestination.NOTEBOOK && selectedDestination != HomeNavigationDestination.BOARD) {\n                AmbientBackdrop(hasRunningSlots = hasRunningSlots)\n            }",
         "knowledge backdrop overdraw",
     )?;
 
-    // The dock is a stationary sibling of the moving archive title. Cache
-    // its buttons, text, outlines and gradients as one bounded RenderNode
-    // layer only on the notebook, where the dock draws no exterior shadow.
+    // Cache the stationary dock as one bounded layer on the board and notebook.
     // Android invalidates the layer when a label, selection or press changes.
     replace_once(
         &mut rendered,
         "        modifier = modifier,\n        shape = RoundedCornerShape(32.dp),\n        color = dockSurfaceColor,",
-        r#"        modifier = if (selectedDestination == HomeNavigationDestination.NOTEBOOK)
+        r#"        modifier = if (selectedDestination == HomeNavigationDestination.NOTEBOOK || selectedDestination == HomeNavigationDestination.BOARD)
             modifier.graphicsLayer {
                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
             } else modifier,
@@ -101,13 +98,13 @@ fn render_screen(base: &str) -> Result<String, String> {
     replace_once(
         &mut rendered,
         "        shadowElevation = 20.dp,\n        border = BorderStroke(1.dp, MaterialTheme.colorScheme.glassStroke)",
-        "        shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK) 0.dp else 20.dp,\n        border = BorderStroke(1.dp, MaterialTheme.colorScheme.glassStroke)",
+        "        shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK || selectedDestination == HomeNavigationDestination.BOARD) 0.dp else 20.dp,\n        border = BorderStroke(1.dp, MaterialTheme.colorScheme.glassStroke)",
         "knowledge dock shadow footprint",
     )?;
     replace_once(
         &mut rendered,
         "                            shadowElevation = indicatorLift,\n                            border = BorderStroke(1.dp, selectedAccent.copy(alpha = 0.20f))",
-        "                            shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK) 0.dp else indicatorLift,\n                            border = BorderStroke(1.dp, selectedAccent.copy(alpha = 0.20f))",
+        "                            shadowElevation = if (selectedDestination == HomeNavigationDestination.NOTEBOOK || selectedDestination == HomeNavigationDestination.BOARD) 0.dp else indicatorLift,\n                            border = BorderStroke(1.dp, selectedAccent.copy(alpha = 0.20f))",
         "knowledge dock indicator shadow footprint",
     )?;
     // A running timer remains visibly identified by its icon and count, but

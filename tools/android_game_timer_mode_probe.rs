@@ -14,6 +14,7 @@ const ACTIVITY: &str = "com.ofairyo.gridtimer/.MainActivity";
 mod android_release_identity;
 mod android_fresh_hierarchy;
 mod android_launcher_overlay;
+mod android_timer_frames;
 use android_release_identity::{installed_version, ANDROID_APP_VERSION as VERSION};
 const MODE_WORK_ID: &str = "game_timer_mode_work";
 const MODE_GAME_ID: &str = "game_timer_mode_game";
@@ -21,6 +22,7 @@ const GAME_ACTION: &str = "com.ofairyo.gridtimer.action.GAME_TIMER_REMINDER";
 
 #[derive(Clone, Debug)]
 struct Node {
+    text: String,
     description: String,
     resource_id: String,
     selected: bool,
@@ -77,6 +79,7 @@ fn nodes(xml: &str) -> Vec<Node> {
             }
         }
         Some(Node {
+            text: attr(head, "text"),
             description,
             resource_id,
             selected: attr(head, "selected") == "true" || attr(head, "checked") == "true",
@@ -287,8 +290,9 @@ fn run(root: &Path) -> Result<(), String> {
     capture_mode(root, "02_game_mode_selected", MODE_GAME_ID)?;
 
     tap_id(root, "focus_timer_start")?;
-    capture(root, "03_game_timer_started")?;
+    let started = capture(root, "03_game_timer_started")?;
     wait_alarm(true, root, "04_game_alarm_scheduled")?;
+    android_timer_frames::running(root, &started)?;
 
     cmd(&["shell", "am", "force-stop", PACKAGE])?;
     cmd(&["shell", "am", "start", "-W", "-n", ACTIVITY])?;
@@ -297,8 +301,9 @@ fn run(root: &Path) -> Result<(), String> {
     wait_alarm(true, root, "06_game_alarm_rearmed_after_restart")?;
 
     tap_id(root, "focus_timer_pause")?;
-    capture(root, "07_game_timer_paused")?;
+    let paused = capture(root, "07_game_timer_paused")?;
     wait_alarm(false, root, "08_game_alarm_cancelled_while_paused")?;
+    android_timer_frames::paused(root, &paused)?;
 
     let resumed = Instant::now();
     tap_id(root, "focus_timer_resume")?;
@@ -319,6 +324,7 @@ fn run(root: &Path) -> Result<(), String> {
     cmd(&["shell", "am", "start", "-W", "-n", ACTIVITY])?;
     sleep(Duration::from_secs(2));
     capture_mode(root, "13_work_mode_after_restart", MODE_WORK_ID)?;
+    android_timer_frames::scroll(root)?;
 
     let runtime = cmd(&["logcat", "-d", "-s", "AndroidRuntime:E"])?;
     fs::write(root.join("android_runtime.log"), &runtime).map_err(|e| e.to_string())?;

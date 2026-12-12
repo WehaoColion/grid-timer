@@ -312,22 +312,26 @@ private val EmptyAppDataUiIndex = AppDataUiIndex(
     archivedCountBySlotId = emptyMap(), latestSession = null, peakSession = null
 )
 
-private data class IndexedAppData(val request: Any, val index: AppDataUiIndex)
+private class IndexedAppData(val scope: Any, val historySize: Int, val index: AppDataUiIndex)
 
 @Composable
 internal fun rememberAppDataUiIndex(appData: AppData): AppDataUiIndex {
     val slotIds = appData.slots.map { it.id }
-    val request = remember(
-        UiIndexIdentityKey(appData.categories), UiIndexIdentityKey(appData.sessions),
-        UiIndexIdentityKey(appData.archivedTasks), slotIds
+    // The caller keys the whole composition by workspace. A pause prepends a
+    // session without changing the category, archive or slot domains.
+    val scope = remember(
+        UiIndexIdentityKey(appData.categories), UiIndexIdentityKey(appData.archivedTasks), slotIds
     ) { Any() }
-    val indexed = produceState<IndexedAppData?>(initialValue = null, key1 = request) {
+    val indexed = produceState<IndexedAppData?>(
+        initialValue = null, key1 = scope, key2 = UiIndexIdentityKey(appData.sessions)
+    ) {
         value = withContext(Dispatchers.Default) {
-            IndexedAppData(request, buildAppDataUiIndex(appData))
+            IndexedAppData(scope, appData.sessions.size, buildAppDataUiIndex(appData))
         }
     }.value
-    // Never show an index from a previous workspace while a new request completes.
-    return if (indexed?.request === request) indexed.index else EmptyAppDataUiIndex
+    return if (indexed?.scope === scope && indexed.historySize <= appData.sessions.size) {
+        indexed.index
+    } else EmptyAppDataUiIndex
 }"####,
         "domain-cached background history index",
     )?;
@@ -840,12 +844,13 @@ mod tests {
     }
 
     #[test]
-    fn history_index_is_background_and_cannot_reuse_a_previous_request() {
+    fn history_index_is_background_and_cannot_reuse_a_previous_workspace() {
         let rendered = super::render(super::INDEX_PATH, source(super::INDEX_PATH)).unwrap();
-        assert!(rendered.contains("value = withContext(Dispatchers.Default) {\n            IndexedAppData(request, buildAppDataUiIndex(appData))"));
+        assert!(rendered.contains("value = withContext(Dispatchers.Default) {\n            IndexedAppData(scope, appData.sessions.size, buildAppDataUiIndex(appData))"));
         assert!(rendered.contains("value === other.value"));
-        assert!(rendered
-            .contains("if (indexed?.request === request) indexed.index else EmptyAppDataUiIndex"));
+        assert!(rendered.contains("indexed?.scope === scope && indexed.historySize <= appData.sessions.size"));
+        assert!(source("com/ofairyo/gridtimer/ui/GridTimerScreen.kt")
+            .contains("key(activeWorkspaceKey) { rememberAppDataUiIndex(appData) }"));
         assert!(!rendered.contains("remember(appData)"));
     }
 

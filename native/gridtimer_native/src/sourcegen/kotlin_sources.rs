@@ -34233,7 +34233,7 @@ fun GridTimerRoot(
     val density = LocalDensity.current
     val latestViewModel by rememberUpdatedState(viewModel)
     val latestOnPendingOpenSlotConsumed by rememberUpdatedState(onPendingOpenSlotConsumed)
-    val uiIndex = rememberAppDataUiIndex(appData)
+    val uiIndex = androidx.compose.runtime.key(activeWorkspaceKey) { rememberAppDataUiIndex(appData) }
     val systemIsDark = androidx.compose.foundation.isSystemInDarkTheme()
     val runningSlots = remember(appData.slots) {
         appData.slots.filter { it.runningSinceEpochMillis != null }
@@ -34455,7 +34455,8 @@ fun GridTimerRoot(
                         backgroundAlpha = background.alpha, scale = homeScale, pageAlpha = homeAlpha,
                         lift = homeLift, cornerRadius = safeHomeCornerRadius
                     )
-                    if (!covered) drawRect(brush = backdrop)
+                    if (selectedDestination == HomeNavigationDestination.BOARD) drawRect(background)
+                    else if (!covered) drawRect(brush = backdrop)
                 }
             }
         ) {
@@ -35501,6 +35502,8 @@ private fun TimerHomeScreen(
     val activeSlots = remember(appData.slots) {
         appData.slots.filter { it.runningSinceEpochMillis != null }
     }
+    // Pass the clock itself through the grid. Only the visible readouts and hands subscribe.
+    val boardClock = rememberNowState(tickMillis = 1_000L, enabled = tickEnabled && activeSlots.isNotEmpty())
     val todaySummary = remember(appData.sessions, currentDayWindow) {
         timerSessionWindowSummary(
             sessions = appData.sessions,
@@ -35769,8 +35772,9 @@ private fun TimerHomeScreen(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(contentType = "timer-header", span = { GridItemSpan(maxLineSpan) }) {
                 HeaderBlock(
+                    clock = boardClock,
                     activeCount = activeSlots.size,
                     todayTotal = todayTotal,
                     todaySessionCount = todaySummary.sessionCount,
@@ -35796,11 +35800,13 @@ private fun TimerHomeScreen(
                 )
             }
 
-            itemsIndexed(orderedSlots, key = { _, slot -> slot.id }) { index, slot ->
+            itemsIndexed(orderedSlots, key = { _, slot -> slot.id }, contentType = { _, _ -> "timer-tile" }) { index, slot ->
                 val isDraggedPlaceholder = draggedSlotId == slot.id
                 TimerTile(
                     modifier = Modifier.animateItemPlacement(animationSpec = timerTilePlacementAnimation),
                     slot = slot,
+                    clock = boardClock,
+                    summaryNow = summaryNow,
                     displayIndex = index + 1,
                     category = uiIndex.categoryFor(slot.categoryId),
                     sessionCount = uiIndex.sessionCountBySlotId[slot.id] ?: 0,
@@ -35866,6 +35872,8 @@ private fun TimerHomeScreen(
                         translationY = draggedOverlayTopLeft.y
                     },
                 slot = draggedSlot,
+                clock = boardClock,
+                summaryNow = summaryNow,
                 displayIndex = draggedDisplayIndex,
                 category = uiIndex.categoryFor(draggedSlot.categoryId),
                 sessionCount = uiIndex.sessionCountBySlotId[draggedSlot.id] ?: 0,
@@ -36357,6 +36365,7 @@ private fun DockNavigationButton(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeaderBlock(
+    clock: State<Long>,
     activeCount: Int,
     todayTotal: Long,
     todaySessionCount: Int,
@@ -36381,15 +36390,14 @@ private fun HeaderBlock(
     val compactLayout = configuration.screenWidthDp < 420 || configuration.screenHeightDp < 820
     var overviewExpanded by rememberSaveable(compactLayout) { mutableStateOf(!compactLayout) }
 
-    StaggeredReveal(
-        index = 0,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    // Lazy grid re-entry should never restart a fade on the controls.
+    Box(modifier = Modifier.fillMaxWidth()) {
         HeaderCardFrame(
             modifier = Modifier.fillMaxWidth(),
             compactLayout = compactLayout
         ) {
             HeaderPanelContent(
+                clock = clock,
                 activeCount = activeCount,
                 todayTotal = todayTotal,
                 todaySessionCount = todaySessionCount,
@@ -36429,26 +36437,11 @@ private fun HeaderCardFrame(
     val sectionSpacing = if (compactLayout) 20.dp else 24.dp
     Surface(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.panel.copy(alpha = 0.94f),
+        color = MaterialTheme.colorScheme.panel,
         shape = RoundedCornerShape(32.dp),
-        shadowElevation = 18.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.glassStroke)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            center = Offset(100f, 60f),
-                            radius = 560f
-                        )
-                    )
-            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -36477,6 +36470,7 @@ private fun HeaderCardFrame(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColumnScope.HeaderPanelContent(
+    clock: State<Long>,
     activeCount: Int,
     todayTotal: Long,
     todaySessionCount: Int,
@@ -36566,6 +36560,7 @@ private fun ColumnScope.HeaderPanelContent(
 
     if (focusSlot != null) {
         FocusCommandDeck(
+            clock = clock,
             suggestion = focusSuggestion,
             slot = focusSlot,
             category = focusCategory,
@@ -36757,6 +36752,7 @@ private fun HeaderThemeMenu(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FocusCommandDeck(
+    clock: State<Long>,
     suggestion: HomeFocusSuggestion,
     slot: TimerSlot,
     category: Category?,
@@ -36811,12 +36807,11 @@ private fun FocusCommandDeck(
     val contentPadding = if (compactLayout) 16.dp else 20.dp
     val contentSpacing = if (compactLayout) 14.dp else 16.dp
 
-    SmartisanCardSurface(
-        accent = accent,
+    Surface(
         shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.panelSecondary,
-        shadowElevation = 6.dp,
-        borderColor = accent.copy(alpha = 0.18f)
+        color = MaterialTheme.colorScheme.panelSecondary,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.18f))
     ) {
         Column(
             modifier = Modifier
@@ -36875,12 +36870,7 @@ private fun FocusCommandDeck(
                     },
                     accent = if (suggestion.kind == HomeFocusKind.RUNNING) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
                 )
-                if (elapsed > 0L || suggestion.kind == HomeFocusKind.RUNNING) {
-                    MiniChromeBadge(
-                        label = elapsedBadgeLabel(elapsed),
-                        accent = accent
-                    )
-                }
+                FocusElapsedBadge(rememberElapsed(slot, clock), accent)
             }
 
             Row(
@@ -36909,6 +36899,21 @@ private fun FocusCommandDeck(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FocusElapsedBadge(elapsed: State<Long>, accent: Color) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = accent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.15f))
+    ) {
+        TimerReadout(
+            elapsed, compact = false,
+            style = MaterialTheme.typography.labelMedium.copy(color = accent, fontWeight = FontWeight.Medium),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
     }
 }
 
@@ -37775,6 +37780,8 @@ private fun SummaryCard(
 private fun TimerTile(
     modifier: Modifier = Modifier,
     slot: TimerSlot,
+    clock: State<Long>,
+    summaryNow: Long,
     displayIndex: Int = slot.id,
     category: Category?,
     sessionCount: Int,
@@ -37800,19 +37807,7 @@ private fun TimerTile(
     val isRunning = slot.runningSinceEpochMillis != null
     val isOnBreak = slot.isOnMicroBreak()
     val isHiddenPlaceholder = visualAlpha <= 0.01f
-    val elapsedNow = rememberCurrentTimeMillis(tickMillis = 1_000L, enabled = isRunning)
-    val elapsedMillis = remember(slot.accumulatedMillis, slot.runningSinceEpochMillis, elapsedNow) {
-        slot.currentElapsed(elapsedNow)
-    }
-    val phaseRemainingMillis = remember(
-        slot.microBreakPhase,
-        slot.microBreakCycleIndex,
-        slot.microBreakPhaseProgressMillis,
-        slot.runningSinceEpochMillis,
-        elapsedNow
-    ) {
-        slot.currentPhaseRemainingMillis(elapsedNow)
-    }
+    val elapsedMillis = rememberElapsed(slot, clock, visible = !isHiddenPlaceholder)
     val canArchive = !isRunning && slot.canArchiveTask()
     val startLabel = if (isRunning) {
         "暂停"
@@ -37843,15 +37838,26 @@ private fun TimerTile(
         )
     }
     val isBlankSlate = slot.isBlankSlate()
-    val slotStatusLabel = timerSlotStatusLabel(
-        isRunning = isRunning,
-        isOnBreak = isOnBreak,
-        phaseRemainingMillis = phaseRemainingMillis,
-        runningSinceLabel = slot.runningSinceEpochMillis?.let { formatMomentLabel(it, elapsedNow) }.orEmpty(),
-        isBlankSlate = isBlankSlate,
-        todayDuration = todayDuration,
-        latestFinishLabel = latestSession?.let { formatMomentLabel(it.endedAtEpochMillis, elapsedNow) }.orEmpty()
-    )
+    val slotStatusLabel: @Composable () -> Unit = {
+        val phaseRemainingMillis = if (isRunning && isOnBreak && !isHiddenPlaceholder) {
+            slot.currentPhaseRemainingMillis(clock.value)
+        } else 0L
+        val runningSinceLabel = slot.runningSinceEpochMillis?.let { formatMomentLabel(it, summaryNow) }.orEmpty()
+        val latestFinishLabel = latestSession?.let { formatMomentLabel(it.endedAtEpochMillis, summaryNow) }.orEmpty()
+        val status = timerSlotStatusLabel(
+            isRunning, isOnBreak, phaseRemainingMillis, runningSinceLabel,
+            isBlankSlate, todayDuration, latestFinishLabel
+        )
+        Text(
+            text = status,
+            minLines = 2, maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall.copy(
+                color = signalAccent.copy(alpha = if (isRunning) 0.90f else 0.74f),
+                lineHeight = 20.sp
+            )
+        )
+    }
     val footerLabel = timerSlotFooterLabel(
         note = slot.note,
         isRunning = isRunning,
@@ -37869,17 +37875,6 @@ private fun TimerTile(
         },
         animationSpec = tween(220),
         label = "tile-border"
-    )
-    val tileShadow by animateDpAsState(
-        targetValue = when {
-            isHiddenPlaceholder -> 0.dp
-            isDragging -> 24.dp
-            pressed -> 5.dp
-            isRunning -> 14.dp
-            else -> 8.dp
-        },
-        animationSpec = componentShadowSpring,
-        label = "tile-shadow"
     )
     val tileLift by animateFloatAsState(
         targetValue = if (pressed && !isDragging) 2f else 0f,
@@ -37926,6 +37921,11 @@ private fun TimerTile(
         .fillMaxWidth()
         .heightIn(min = 300.dp)
         .graphicsLayer {
+            // Keep static tiles as bounded layers during scrolling. A dragged
+            // tile needs its exterior shadow and a running dial changes every second.
+            compositingStrategy = if (!isRunning && !isDragging && !isHiddenPlaceholder)
+                androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+            else androidx.compose.ui.graphics.CompositingStrategy.Auto
             alpha = visualAlpha
             translationY = tileLift
             scaleX = tileScale
@@ -37970,40 +37970,15 @@ private fun TimerTile(
         Surface(
             modifier = surfaceModifier,
             shape = RoundedCornerShape(26.dp),
-            color = if (isHiddenPlaceholder) Color.Transparent else MaterialTheme.colorScheme.panel,
-            tonalElevation = if (isHiddenPlaceholder) 0.dp else if (isRunning) 4.dp else 1.dp,
-            shadowElevation = if (isHiddenPlaceholder) 0.dp else tileShadow,
+            color = when {
+                isHiddenPlaceholder -> Color.Transparent
+                isRunning -> homeAccent.mixOverDock(MaterialTheme.colorScheme.panel, 0.05f)
+                else -> MaterialTheme.colorScheme.panel
+            },
+            shadowElevation = if (isDragging && !isHiddenPlaceholder) 16.dp else 0.dp,
             border = if (isHiddenPlaceholder) null else BorderStroke(1.dp, borderColor)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.surface,
-                                    MaterialTheme.colorScheme.panel,
-                                    homeAccent.copy(alpha = if (isRunning) 0.10f else 0.028f)
-                                ),
-                                endY = 560f
-                            )
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = if (pressed) 0.16f else 0.12f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(64f, 24f),
-                                radius = 240f
-                            )
-                        )
-                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -38135,28 +38110,16 @@ private fun TimerTile(
                                 fontWeight = FontWeight.Medium
                             )
                         )
-                        if (slotStatusLabel.isNotBlank()) {
-                            Text(
-                                text = slotStatusLabel,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = signalAccent.copy(alpha = if (isRunning) 0.90f else 0.74f),
-                                    lineHeight = 20.sp
-                                )
+                        slotStatusLabel()
+                        Text(
+                            text = footerLabel,
+                            minLines = 2, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                lineHeight = 20.sp
                             )
-                        }
-                        if (footerLabel.isNotBlank()) {
-                            Text(
-                                text = footerLabel,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                                    lineHeight = 20.sp
-                                )
-                            )
-                        }
+                        )
                     }
 
                 }
@@ -38178,7 +38141,7 @@ private fun TimerTileBodyText(
     title: String,
     categoryLabel: String,
     categoryAccent: Color,
-    elapsedMillis: Long
+    elapsedMillis: State<Long>
 ) {
     MiniChromeBadge(label = categoryLabel, accent = categoryAccent)
     Text(
@@ -38189,13 +38152,12 @@ private fun TimerTileBodyText(
             lineHeight = 22.sp
         )
     )
-    InstrumentText(
-        text = formatCompactTimerDuration(elapsedMillis),
+    TimerReadout(
+        elapsedMillis, compact = true,
         style = MaterialTheme.typography.titleLarge.copy(
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.4.sp
-        ),
-        maxLines = 1
+        )
     )
 }
 
@@ -38756,27 +38718,16 @@ private fun TimerDetailScreen(
     onAddCategory: (String) -> Unit
 ) {
     val summaryNow = rememberCurrentTimeMillis(tickMillis = 60_000L)
-    val elapsedNow = rememberCurrentTimeMillis(
-        tickMillis = 1_000L,
-        enabled = slot.runningSinceEpochMillis != null
-    )
+    val clock = rememberNowState(tickMillis = 1_000L, enabled = slot.runningSinceEpochMillis != null)
     val currentDayWindow = remember(summaryNow) { currentDayWindow(summaryNow) }
     val categoriesById = remember(categories) { categories.associateBy(Category::id) }
     val category = slot.categoryId?.let(categoriesById::get)
     val accent = accentFor(category?.accentSeed)
     val isRunning = slot.runningSinceEpochMillis != null
     val isOnBreak = slot.isOnMicroBreak()
-    val elapsedMillis = remember(slot.accumulatedMillis, slot.runningSinceEpochMillis, elapsedNow) {
-        slot.currentElapsed(elapsedNow)
-    }
-    val phaseRemainingMillis = remember(
-        slot.microBreakPhase,
-        slot.microBreakCycleIndex,
-        slot.microBreakPhaseProgressMillis,
-        slot.runningSinceEpochMillis,
-        elapsedNow
-    ) {
-        slot.currentPhaseRemainingMillis(elapsedNow)
+    val elapsedMillis = rememberElapsed(slot, clock)
+    val elapsedMinutes = remember(elapsedMillis) {
+        androidx.compose.runtime.derivedStateOf { elapsedMillis.value / 60_000L }
     }
     val canArchive = !isRunning && slot.canArchiveTask()
     val latestSession = remember(sessions) { sessions.maxByOrNull(TimerSession::endedAtEpochMillis) }
@@ -38942,7 +38893,7 @@ private fun TimerDetailScreen(
                             elapsedMillis = elapsedMillis,
                             isRunning = isRunning,
                             isOnBreak = isOnBreak,
-                            phaseRemainingMillis = phaseRemainingMillis,
+                            clock = clock,
                             latestSession = latestSession,
                             longestSession = longestSession,
                             todayDuration = todayDuration,
@@ -39077,7 +39028,7 @@ private fun TimerDetailScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                     SummaryCard(
                                         eyebrow = "累计时长",
-                                        value = formatCompactDuration(elapsedMillis),
+                                        value = formatCompactDuration(elapsedMinutes.value * 60_000L),
                                         note = timerDetailSummaryNote(
                                             summaryKindCode = TIMER_DETAIL_SUMMARY_ELAPSED,
                                             isRunning = isRunning,
@@ -39116,7 +39067,7 @@ private fun TimerDetailScreen(
                                     SummaryCard(
                                         modifier = Modifier.weight(1f),
                                         eyebrow = "累计时长",
-                                        value = formatCompactDuration(elapsedMillis),
+                                        value = formatCompactDuration(elapsedMinutes.value * 60_000L),
                                         note = timerDetailSummaryNote(
                                             summaryKindCode = TIMER_DETAIL_SUMMARY_ELAPSED,
                                             isRunning = isRunning,
@@ -39203,10 +39154,10 @@ private fun DetailHeroCard(
     slot: TimerSlot,
     categoryName: String,
     accent: Color,
-    elapsedMillis: Long,
+    elapsedMillis: State<Long>,
     isRunning: Boolean,
     isOnBreak: Boolean,
-    phaseRemainingMillis: Long,
+    clock: State<Long>,
     latestSession: TimerSession?,
     longestSession: TimerSession?,
     todayDuration: Long,
@@ -39223,7 +39174,7 @@ private fun DetailHeroCard(
     val statusLine = timerDetailStatusLine(
         isRunning = isRunning,
         isOnBreak = isOnBreak,
-        phaseRemainingMillis = phaseRemainingMillis,
+        phaseRemainingMillis = if (isRunning && isOnBreak) slot.currentPhaseRemainingMillis(clock.value) else 0L,
         canArchive = canArchive
     )
 
@@ -39268,8 +39219,8 @@ private fun DetailHeroCard(
                         isRunning = isRunning,
                         modifier = Modifier.size(150.dp)
                     )
-                    InstrumentText(
-                        text = formatCompactTimerDuration(elapsedMillis),
+                    TimerReadout(
+                        elapsedMillis, compact = true,
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp,
@@ -39301,8 +39252,8 @@ private fun DetailHeroCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        InstrumentText(
-                            text = formatLongDuration(elapsedMillis),
+                        TimerReadout(
+                            elapsedMillis, compact = false,
                             style = MaterialTheme.typography.displaySmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.sp
@@ -39604,13 +39555,8 @@ private fun SlotCommandSheet(
     onArchive: (() -> Unit)?
 ) {
     val accent = accentFor(category?.accentSeed)
-    val elapsedNow = rememberCurrentTimeMillis(
-        tickMillis = 1_000L,
-        enabled = slot.runningSinceEpochMillis != null
-    )
-    val elapsedMillis = remember(slot.accumulatedMillis, slot.runningSinceEpochMillis, elapsedNow) {
-        slot.currentElapsed(elapsedNow)
-    }
+    val clock = rememberNowState(tickMillis = 1_000L, enabled = slot.runningSinceEpochMillis != null)
+    val elapsedMillis = rememberElapsed(slot, clock)
     val canReset = slot.runningSinceEpochMillis != null || slot.accumulatedMillis > 0L
 
     val closeDescription = localizedUiText("关闭")
@@ -39685,8 +39631,8 @@ private fun SlotCommandSheet(
                         SlotBadge(id = slot.id)
                     }
 
-                    InstrumentText(
-                        text = formatLongDuration(elapsedMillis),
+                    TimerReadout(
+                        elapsedMillis, compact = false,
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
@@ -61728,7 +61674,6 @@ mod tests {
         assert!(tile.contains(".heightIn(min = 300.dp)"));
         assert!(!tile.contains(".aspectRatio(1f)"));
         assert!(!tile.contains("maxLines = 3"));
-        assert!(tile.matches(".matchParentSize()").count() >= 2);
         assert!(screen.contains(".wrapContentHeight(align = Alignment.Top, unbounded = true)"));
         assert!(tile.contains("maxWidth < 156.dp || LocalDensity.current.fontScale > 1.15f"));
         assert!(tile.contains("private fun TimerTileBodyText("));
